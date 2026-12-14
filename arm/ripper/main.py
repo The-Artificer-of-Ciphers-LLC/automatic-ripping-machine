@@ -15,7 +15,7 @@ from argparse import Namespace
 from contextlib import ExitStack
 from importlib.util import find_spec
 from pathlib import Path
-from signal import signal, SIGTERM
+from signal import SIGINT, signal, SIGTERM
 from typing import Any, Optional
 
 # If the arm module can't be found, add the folder this file is in to PYTHONPATH
@@ -204,18 +204,20 @@ def setup():
     global args
     global log_file
 
-    def signal_handler(_signal, _frame_type):
-        raise utils.RipperException("Received SIGTERM")
+    def signal_handler(signum, _frame_type):
+        sig_name = "SIGINT" if signum == SIGINT else "SIGTERM"
+        raise utils.RipperException(f"Received {sig_name}")
 
-    # Handle SIGTERM so we can exit gracefully. Without this, no except: or finally: blocks are
-    # run and the program exits immediately, potentially leaving the database in an invalid state.
+    # Handle SIGTERM/SIGINT so we can exit gracefully. Without this, no except: or finally: blocks
+    # are run and the program exits immediately, potentially leaving the database in an invalid state.
     signal(SIGTERM, signal_handler)
+    signal(SIGINT, signal_handler)
 
     # Get arguments from arg parser
     args = entry()
     raw_devpath = args.devpath.strip()
-    devpath = raw_devpath if raw_devpath.startswith("/dev/") else f"/dev/{raw_devpath}"
-    devpath = re.sub(r"^(/dev/)r(disk\d+(?:s\d+)?)$", r"\1\2", devpath)
+    devpath = raw_devpath if raw_devpath.startswith("/") else f"/dev/{raw_devpath}"
+    devpath = re.sub(r"^(/dev/)r?(disk\d+)(?:s\d+)?$", r"\1\2", devpath)
     if _drive_lock_stack is not None:
         _drive_lock_stack.enter_context(acquire_drive_lock(devpath))
     # Setup base logger - will log to <log directory>/arm.log, syslog & stdout
@@ -223,10 +225,11 @@ def setup():
     arm_log = logger.create_early_logger(syslog=args.syslog)
     # Make sure all directories are fully setup
     utils.arm_setup(arm_log)
-    from sqlalchemy.exc import NoResultFound
+    _apply_rip_env_overrides(cfg.arm_config)
+    from sqlalchemy.exc import MultipleResultsFound, NoResultFound
     try:
         drive = SystemDrives.query.filter_by(mount=devpath).one()  # unique mounts
-    except NoResultFound:
+    except (NoResultFound, MultipleResultsFound):
         from arm.core.service import ArmService
         ArmService().scan_drives()
         drive = SystemDrives.query.filter_by(mount=devpath).first()
@@ -273,7 +276,6 @@ def setup():
     time.sleep(1)
     # Associate the job with the drive in the database
     drive_utils.update_drive_job(job)
-    _apply_rip_env_overrides(cfg.arm_config)
     # Add the job.config to db
     config = Config(cfg.arm_config, job_id=job.job_id)  # noqa: F811
     # Check if the drive mode is set to manual (or overridden by ARM_DRIVE_MODE)

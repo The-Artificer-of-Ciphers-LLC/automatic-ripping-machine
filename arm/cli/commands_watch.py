@@ -39,8 +39,13 @@ def _is_drive_busy(svc: ArmService, devpath: str, lock_dir: Path) -> bool:
             continue
         current_job = drive.get("current_job") or {}
         pid = current_job.get("pid")
-        if pid is not None and not psutil.pid_exists(int(pid)):
-            continue
+        if pid is not None:
+            try:
+                proc = psutil.Process(int(pid))
+                if proc.status() == psutil.STATUS_ZOMBIE:
+                    continue
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, ValueError):
+                continue
         return True
     return False
 

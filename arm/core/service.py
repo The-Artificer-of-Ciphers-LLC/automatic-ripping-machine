@@ -13,7 +13,10 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Any
+
+import psutil
 
 import arm.config.config as arm_cfg
 import arm.db as arm_db
@@ -73,6 +76,16 @@ def _digihub_active_rules(raw_plist: str) -> list[str] | None:
         for key, val in parsed.items()
         if isinstance(val, dict) and val.get("action") != 1
     )
+
+
+def _pid_matches_hash(pid: int, pid_hash: int | None) -> bool:
+    """Verify ``pid`` still matches ``pid_hash`` (when recorded) to avoid PID-reuse kills."""
+    if pid_hash is None:
+        return True
+    try:
+        return int(psutil.Process(int(pid)).create_time()) == int(pid_hash)
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, ValueError):
+        return False
 
 
 def _serialize_track(track: Track) -> dict[str, Any]:
@@ -325,8 +338,10 @@ class ArmService:
         """Spawn ``arm.ripper.main`` for ``devpath`` without shell wrappers."""
         cmd = [sys.executable, "-m", "arm.ripper.main", "-d", devpath]
         popen_kwargs: dict[str, Any] = {}
-        if mode is not None or skip_transcode is not None or eject is not None:
+        if mode is not None or skip_transcode is not None or eject is not None or self._config_path is not None:
             env = os.environ.copy()
+            if self._config_path is not None:
+                env["ARM_CONFIG_FILE"] = str(self._config_path)
             if mode is not None:
                 norm_mode = mode.lower()
                 if norm_mode in ("auto", "manual"):
@@ -343,6 +358,9 @@ class ArmService:
         if background:
             popen_kwargs["start_new_session"] = True
             proc = subprocess.Popen(cmd, **popen_kwargs)
+            wait_fn = getattr(proc, "wait", None)
+            if callable(wait_fn):
+                threading.Thread(target=wait_fn, daemon=True).start()
             return proc.pid
         proc = subprocess.Popen(cmd, **popen_kwargs)
         return int(proc.wait() or 0)
@@ -421,22 +439,33 @@ class ArmService:
             job = session.get(Job, int(job_id))
             if job is None:
                 return False
-
-            terminate_process_tree(job.pid)
-            job.status = JobState.FAILURE.value
-            job.stop_time = datetime.now()
-
+            pid = job.pid
+            pid_hash = job.pid_hash
+            already_ejected = bool(job.ejected)
             drive = job.drive or session.query(SystemDrives).filter_by(job_id_current=job.job_id).first()
             devpath = job.devpath or (drive.mount if drive else None)
+
+        if pid is not None and _pid_matches_hash(pid, pid_hash):
+            terminate_process_tree(pid)
+
+        ejected_now = False
+        if auto_eject and not already_ejected and devpath:
+            try:
+                ejected_now = bool(get_platform().eject(devpath, mode="eject"))
+            except (ModuleNotFoundError, NotImplementedError, OSError) as exc:
+                logger.warning("Failed to eject %s while abandoning job %s: %s", devpath, job_id, exc)
+
+        with arm_db.session_scope() as session:
+            job = session.get(Job, int(job_id))
+            if job is None:
+                return False
+            job.status = JobState.FAILURE.value
+            job.stop_time = datetime.now()
+            if ejected_now:
+                job.ejected = True
+            drive = job.drive or session.query(SystemDrives).filter_by(job_id_current=job.job_id).first()
             if drive is not None:
                 drive.release_current_job()
-
-            if auto_eject and not job.ejected and devpath:
-                try:
-                    get_platform().eject(devpath, mode="eject")
-                    job.ejected = True
-                except (ModuleNotFoundError, NotImplementedError, OSError) as exc:
-                    logger.warning("Failed to eject %s while abandoning job %s: %s", devpath, job_id, exc)
             return True
 
     def eject_drive(self, drive_id_or_devpath: str | int, mode: str = "eject") -> bool:

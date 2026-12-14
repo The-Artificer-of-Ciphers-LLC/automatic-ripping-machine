@@ -45,25 +45,9 @@ def upgrade() -> None:
             existing_nullable=True,
         )
 
-    with op.batch_alter_table("system_info", schema=None) as batch_op:
-        batch_op.alter_column(
-            "cpu",
-            existing_type=sa.String(length=20),
-            type_=sa.String(length=100),
-            existing_nullable=False,
-        )
-
 
 def downgrade() -> None:
     """Revert structured job progress columns and widened string columns."""
-    with op.batch_alter_table("system_info", schema=None) as batch_op:
-        batch_op.alter_column(
-            "cpu",
-            existing_type=sa.String(length=100),
-            type_=sa.String(length=20),
-            existing_nullable=False,
-        )
-
     with op.batch_alter_table("system_drives", schema=None) as batch_op:
         batch_op.alter_column(
             "connection",

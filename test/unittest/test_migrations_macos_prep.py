@@ -127,4 +127,4 @@ def test_migrations_upgrade_preserves_rows_and_downgrade_reverts(tmp_path):
     assert drives_cols["connection"]["type"].length == 5
 
     sysinfo_cols = _columns_by_name(db_url, "system_info")
-    assert sysinfo_cols["cpu"]["type"].length == 20
+    assert sysinfo_cols["cpu"]["type"].length == 100

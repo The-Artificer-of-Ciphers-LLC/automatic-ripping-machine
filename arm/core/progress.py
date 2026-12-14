@@ -6,6 +6,8 @@ import logging
 import time
 from typing import Any, Callable, Optional
 
+from sqlalchemy.orm import Session
+
 import arm.db as arm_db
 from arm.models.job import Job
 
@@ -70,28 +72,25 @@ class JobProgressReporter:
         eta: Optional[str],
         current_track: Optional[str],
     ) -> None:
-        """Write non-None progress fields onto the matching ``Job`` row."""
+        """Write non-None progress fields onto the matching ``Job`` row in an isolated session."""
         try:
-            session = arm_db.get_session()
+            engine = arm_db.get_engine()
         except RuntimeError:
             return
 
         try:
-            job = session.get(Job, self.job_id)
-            if job is None:
-                return
-            if stage is not None:
-                job.stage = str(stage)[:63]
-            if percent is not None:
-                job.progress_percent = percent
-            if eta is not None:
-                job.eta = str(eta)[:64]
-            if current_track is not None:
-                job.current_track = str(current_track)[:64]
-            session.commit()
+            with Session(engine) as session:
+                job = session.get(Job, self.job_id)
+                if job is None:
+                    return
+                if stage is not None:
+                    job.stage = str(stage)[:63]
+                if percent is not None:
+                    job.progress_percent = percent
+                if eta is not None:
+                    job.eta = str(eta)[:64]
+                if current_track is not None:
+                    job.current_track = str(current_track)[:64]
+                session.commit()
         except Exception as exc:  # pragma: no cover - defensive guard for ripper resilience
             logging.debug("Failed to persist job progress for job_id=%s: %s", self.job_id, exc)
-            try:
-                session.rollback()
-            except Exception:
-                pass

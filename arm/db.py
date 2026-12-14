@@ -61,6 +61,10 @@ def _attach_sqlite_pragmas(engine: Engine) -> None:
 
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+        has_ac = hasattr(dbapi_connection, "autocommit")
+        prev_ac = getattr(dbapi_connection, "autocommit", None)
+        if has_ac:
+            dbapi_connection.autocommit = True
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA journal_mode=WAL;")
@@ -68,6 +72,8 @@ def _attach_sqlite_pragmas(engine: Engine) -> None:
             cursor.execute("PRAGMA foreign_keys=ON;")
         finally:
             cursor.close()
+            if has_ac:
+                dbapi_connection.autocommit = prev_ac
 
 
 def init_db(db_url: str) -> Engine:
@@ -123,14 +129,15 @@ def session_scope() -> Iterator[Session]:
         session.rollback()
         raise
     finally:
-        factory.remove()
+        if factory is _standalone_session_factory:
+            factory.remove()
 
 
 def run_migrations(db_url: str, migrations_dir: str | Path) -> None:
     """Upgrade the target database to Alembic head without requiring Flask."""
     cfg = Config()
     cfg.set_main_option("script_location", str(migrations_dir))
-    cfg.set_main_option("sqlalchemy.url", db_url)
+    cfg.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
     command.upgrade(cfg, "head")
 
 

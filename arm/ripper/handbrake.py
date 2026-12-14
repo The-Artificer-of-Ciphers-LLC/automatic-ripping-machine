@@ -68,10 +68,20 @@ def _run_with_progress(cmd, progress_reporter, logfile, current_track) -> str:
     chunks: list[str] = []
     reader = threading.Thread(target=_drain_stream, args=(proc.stdout, chunks), daemon=True)
     reader.start()
-    while proc.poll() is None:
-        offset = _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
-        time.sleep(0.5)
-    reader.join(timeout=5.0)
+    try:
+        while proc.poll() is None:
+            offset = _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
+            time.sleep(0.5)
+    except BaseException:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        raise
+    finally:
+        reader.join(timeout=5.0)
     hand_brake_output = "".join(chunks)
     if proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, cmd, output=hand_brake_output)
@@ -141,7 +151,7 @@ def build_handbrake_command(srcpath, filepathname, hb_preset, hb_args, logfile,
     :param main_feature: Whether to use --main-feature flag
     :return: Formatted command string
     """
-    cmd = f"nice {cfg.arm_config['HANDBRAKE_CLI']} " \
+    cmd = f"nice {shlex.quote(str(cfg.arm_config['HANDBRAKE_CLI']))} " \
           f"-i {shlex.quote(srcpath)} " \
           f"-o {shlex.quote(filepathname)} "
 
@@ -245,7 +255,7 @@ def handbrake_all(srcpath, basepath, logfile, job):
 
     for track in job.tracks:
         # Don't raise error if we past max titles, skip and continue till HandBrake finishes
-        if int(track.track_number) > job.no_of_titles:
+        if job.no_of_titles is not None and int(track.track_number) > int(job.no_of_titles):
             continue
         if track.length < int(cfg.arm_config["MINLENGTH"]):
             # too short
@@ -471,7 +481,7 @@ def get_track_info(srcpath, job):
                     titles = result.group(2).strip()
                     logging.debug(f"Line found is: {line}")
                     logging.info(f"Found {titles} titles")
-                    job.no_of_titles = titles
+                    job.no_of_titles = int(titles)
                     db.session.commit()
 
             main_feature, t_no = title_finder(aspect, fps, job, line, main_feature, seconds, t_no, t_pattern)
