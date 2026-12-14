@@ -26,7 +26,7 @@ Use this fork-local checklist to verify end-to-end behavior on physical macOS ha
 | **UHD 4K Blu-ray** | [ ] Pass | [ ] Pass | LibreDrive `MakeMKV.app` rip, `ffprobe` >= 2160p triggers `HB_PRESET_UHD` |
 | **Audio CD (Native)** | [ ] Pass | [ ] Pass | `diskutil unmountDisk force`, `libdiscid` + MusicBrainz, `cd-paranoia -B`, `flac` + `mutagen` tags + Cover Art |
 | **Audio CD (No Match)** | [ ] Pass | [ ] Pass | Missing MusicBrainz match falls back to `Unknown Artist/Unknown Album` without error |
-| **Data / ISO (`dd`)** | [ ] Pass | [ ] Pass | `diskutil unmountDisk`, raw `/dev/rdiskN`, BSD `dd bs=2048` produces valid `.iso` |
+| **Data / ISO (`dd`)** | [x] Pass | [ ] Pass | Verified on `DVDVolume` (Side B DVD-Audio `AUDIO_TS`, Job #4, `disctype=data`, `0:18:51`, BSD `dd bs=2048` -> valid `3.5G` UDF 1.5 `.iso`, raw cleaned, auto-ejected) |
 | **Data / ISO (`hdiutil`)** | [ ] Pass | [ ] Pass | `DATA_RIP_METHOD: hdiutil` produces valid `.iso` via `hdiutil makehybrid` |
 
 ## Watcher, Service & Localhost UI
