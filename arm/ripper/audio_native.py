@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
 
+from mutagen import MutagenError
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TRCK
 from mutagen.mp3 import MP3
@@ -20,11 +24,13 @@ from mutagen.mp4 import MP4, MP4Cover
 
 import arm.config.config as cfg
 from arm.core.progress import JobProgressReporter
+from arm.core.utils import safe_path_component
 from arm.models.job import JobState
 from arm.platform import get_platform
 from arm.ripper.utils import database_updater
 
-_INVALID_PATH_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_MAX_COVER_ART_BYTES = 10 * 1024 * 1024
+_WAV_TRACK_RE = re.compile(r"track(\d+)", re.IGNORECASE)
 
 _FORMAT_EXTENSIONS: dict[str, str] = {
     "flac": ".flac",
@@ -46,8 +52,7 @@ def resolve_audio_ripper(platform_name: str, configured: str) -> str:
 
 def _sanitize_component(value: str, fallback: str) -> str:
     """Sanitize a single path component, falling back when empty or dot-only."""
-    cleaned = _INVALID_PATH_CHARS.sub("_", (value or "").strip()).strip(". ")
-    return cleaned or fallback
+    return safe_path_component(value, fallback=fallback)
 
 
 def sanitize_album_dir(base_dir: Path | str, artist: str = "", album: str = "") -> Path:
@@ -122,18 +127,55 @@ def _extract_metadata(job: Any) -> tuple[str, str, str, dict[int, str]]:
     return artist, album, year, _extract_track_titles(job)
 
 
+def _validate_public_url(url: str) -> None:
+    """Ensure ``url`` is an http(s) URL resolving exclusively to public IPs."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Blocked non-HTTP(S) cover art URL scheme: {parsed.scheme!r}")
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+    if not infos:
+        raise ValueError(f"Could not resolve cover art host: {parsed.hostname}")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise ValueError(f"Blocked non-public cover art address: {ip}")
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every HTTP redirect destination against SSRF rules."""
+
+    max_repeats = 5
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _fetch_cover_art(poster_url: str) -> tuple[bytes, str] | None:
-    """Download cover art bytes and detect MIME type; returns None on failure."""
+    """Download cover art bytes safely and detect MIME type; returns None on failure."""
     url = (poster_url or "").strip()
     if not url:
         return None
     try:
-        with urllib.request.urlopen(url, timeout=15) as resp:
-            data = resp.read()
+        _validate_public_url(url)
+        opener = urllib.request.build_opener(_SafeRedirectHandler())
+        with opener.open(url, timeout=15) as resp:
+            data = resp.read(_MAX_COVER_ART_BYTES + 1)
     except (urllib.error.URLError, OSError, ValueError) as exc:
         logging.warning("Failed to download cover art from %s: %s", url, exc)
         return None
-    if not data:
+    if not data or len(data) > _MAX_COVER_ART_BYTES:
+        if len(data) > _MAX_COVER_ART_BYTES:
+            logging.warning("Cover art from %s exceeded %d bytes; skipping", url, _MAX_COVER_ART_BYTES)
         return None
     mime = "image/png" if data.startswith(b"\x89PNG") or url.lower().endswith(".png") else "image/jpeg"
     return data, mime
@@ -141,14 +183,15 @@ def _fetch_cover_art(poster_url: str) -> tuple[bytes, str] | None:
 
 def _encoder_command(audio_format: str, wav_path: Path, out_path: Path) -> list[str]:
     """Build the CLI command to encode ``wav_path`` into ``out_path``."""
+    ffmpeg_bin = str(cfg.arm_config.get("FFMPEG_CLI") or "ffmpeg")
     if audio_format == "flac":
         return ["flac", "--best", "-s", "-o", str(out_path), str(wav_path)]
     if audio_format == "mp3":
         return ["lame", "-V", "0", "--quiet", str(wav_path), str(out_path)]
     if audio_format == "alac":
-        return ["ffmpeg", "-y", "-i", str(wav_path), "-c:a", "alac", str(out_path)]
+        return [ffmpeg_bin, "-y", "-i", str(wav_path), "-c:a", "alac", str(out_path)]
     if audio_format == "aac":
-        return ["ffmpeg", "-y", "-i", str(wav_path), "-c:a", "aac", "-b:a", "256k", str(out_path)]
+        return [ffmpeg_bin, "-y", "-i", str(wav_path), "-c:a", "aac", "-b:a", "256k", str(out_path)]
     raise ValueError(f"Unsupported AUDIO_FORMAT: {audio_format!r}")
 
 
@@ -175,6 +218,8 @@ def tag_audio_file(
         if year:
             audio["DATE"] = year
         if cover_art is not None:
+            if hasattr(audio, "clear_pictures"):
+                audio.clear_pictures()
             pic = Picture()
             pic.type = 3
             pic.mime = cover_art[1]
@@ -317,9 +362,11 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
         total_tracks = len(wav_files)
 
         for idx, wav_path in enumerate(wav_files, start=1):
-            track_title = track_titles.get(idx, f"Track {idx:02d}")
-            safe_title = _sanitize_component(track_title, f"Track {idx:02d}")
-            encoded_tmp = work_dir / f"{idx:02d} - {safe_title}{ext}"
+            m_track = _WAV_TRACK_RE.search(wav_path.name)
+            track_num = int(m_track.group(1)) if m_track else idx
+            track_title = track_titles.get(track_num, f"Track {track_num:02d}")
+            safe_title = _sanitize_component(track_title, f"Track {track_num:02d}")
+            encoded_tmp = work_dir / f"{track_num:02d} - {safe_title}{ext}"
 
             cmd = _encoder_command(audio_format, wav_path, encoded_tmp)
             with open(log_path, "a", encoding="utf-8") as log_fh:
@@ -333,7 +380,7 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
                 track_title=track_title,
                 artist=tag_artist,
                 album=tag_album,
-                track_number=idx,
+                track_number=track_num,
                 total_tracks=total_tracks,
                 year=year,
                 cover_art=cover_art,
@@ -341,7 +388,7 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
 
             dest_file = dest_dir / encoded_tmp.name
             shutil.move(str(encoded_tmp), str(dest_file))
-            _mark_track_ripped(job, idx, dest_file)
+            _mark_track_ripped(job, track_num, dest_file)
             reporter.update(
                 stage="encoding",
                 percent=(idx / total_tracks) * 100.0,
@@ -352,7 +399,7 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
         database_updater({"status": JobState.IDLE.value, "path": str(dest_dir)}, job)
         logging.info("Native audio rip completed: %s (%d tracks)", dest_dir, total_tracks)
         return True
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError, MutagenError) as exc:
         err = f"Native audio rip failed: {exc}"
         logging.error(err)
         database_updater({"status": JobState.FAILURE.value, "errors": err}, job)

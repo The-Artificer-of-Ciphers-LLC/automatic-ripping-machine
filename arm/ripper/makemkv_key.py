@@ -13,7 +13,7 @@ import requests
 
 MAKEMKV_SERIAL_URL = "https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053"
 _BETA_KEY_RE = re.compile(r"T-[\w@]{66}")
-_VALID_KEY_RE = re.compile(r"^[A-Z]-.+$")
+_VALID_KEY_RE = re.compile(r"^[A-Z]-[A-Za-z0-9@_-]{8,128}$")
 _APP_KEY_LINE_RE = re.compile(r'^app_Key\s*=\s*"[^"]*"', re.MULTILINE)
 _ANY_APP_KEY_RE = re.compile(r"^app_Key\b", re.MULTILINE)
 _KEY_PRESENT_RE = re.compile(r'app_Key\s*=\s*"[A-Z]-.+"')
@@ -54,6 +54,11 @@ def _atomic_write_text(target: Path, content: str) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o600)
+        if hasattr(os, "geteuid") and os.geteuid() == 0 and hasattr(os, "chown"):
+            ref = target if target.exists() else target.parent
+            st = ref.stat()
+            os.chown(tmp_path, st.st_uid, st.st_gid)
         os.replace(tmp_path, target)
     except BaseException:
         tmp_path.unlink(missing_ok=True)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import os
 import logging
+import re
 import shlex
 import subprocess
 import sys
@@ -23,7 +24,7 @@ import psutil
 
 import arm.config.config as cfg
 from arm.core.progress import JobProgressReporter
-from arm.core.utils import clean_for_filename, get_local_ip  # noqa: F401
+from arm.core.utils import clean_for_filename, ensure_within_dir, get_local_ip, safe_path_component  # noqa: F401
 from arm.platform import get_platform
 from arm.platform.macos import normalize_device_path
 from arm.ripper.ProcessHandler import arm_subprocess
@@ -509,6 +510,9 @@ def rip_music(job, logfile):
     return False
 
 
+_BSD_DD_SUFFIX_RE = re.compile(r"^([ib]?bs|count|skip|seek)=(\d+)([KMG])$")
+
+
 def build_data_dd_command(
     devpath: str,
     out_path: str,
@@ -523,6 +527,9 @@ def build_data_dd_command(
             if param == "status=progress":
                 logging.warning("Ignoring GNU dd flag 'status=progress' on macOS")
                 continue
+            m = _BSD_DD_SUFFIX_RE.match(param)
+            if m:
+                param = f"{m.group(1)}={m.group(2)}{m.group(3).lower()}"
             filtered.append(param)
         if not any(param.startswith("bs=") for param in filtered):
             filtered.append("bs=2048")
@@ -587,25 +594,28 @@ def rip_data(job):
 
     if job.label == "" or job.label is None:
         job.label = "data-disc"
+    safe_label = safe_path_component(str(job.label), fallback="data-disc")
     # get filesystem in order
-    raw_path = os.path.join(job.config.RAW_PATH, str(job.label))
-    final_path = os.path.join(job.config.COMPLETED_PATH, convert_job_type(job.video_type))
-    final_file_name = str(job.label)
+    raw_path = ensure_within_dir(job.config.RAW_PATH, os.path.join(job.config.RAW_PATH, safe_label))
+    completed_base = os.path.join(job.config.COMPLETED_PATH, convert_job_type(job.video_type))
+    final_file_name = safe_label
 
     if (make_dir(raw_path)) is False:
         random_time = str(round(time.time() * 100))
-        raw_path = os.path.join(job.config.RAW_PATH, str(job.label) + "_" + random_time)
-        final_file_name = f"{job.label}_{random_time}"
+        raw_path = ensure_within_dir(
+            job.config.RAW_PATH, os.path.join(job.config.RAW_PATH, f"{safe_label}_{random_time}")
+        )
+        final_file_name = f"{safe_label}_{random_time}"
         make_dir(raw_path, False)
 
-    final_path = os.path.join(final_path, final_file_name)
-    full_final_file = os.path.join(final_path, f"{str(job.label)}.iso")
+    final_path = ensure_within_dir(job.config.COMPLETED_PATH, os.path.join(completed_base, final_file_name))
+    full_final_file = ensure_within_dir(final_path, os.path.join(final_path, f"{safe_label}.iso"))
     if os.path.isfile(full_final_file):
         # A disc with the same label was ripped before - use a new folder rather than skip the move
-        final_path = f"{final_path}_{round(time.time() * 100)}"
-        full_final_file = os.path.join(final_path, f"{str(job.label)}.iso")
+        final_path = ensure_within_dir(job.config.COMPLETED_PATH, f"{final_path}_{round(time.time() * 100)}")
+        full_final_file = ensure_within_dir(final_path, os.path.join(final_path, f"{safe_label}.iso"))
     ext = ".iso" if (is_macos and rip_method == "hdiutil") else ".part"
-    incomplete_filename = os.path.join(raw_path, str(job.label) + ext)
+    incomplete_filename = ensure_within_dir(raw_path, os.path.join(raw_path, f"{safe_label}{ext}"))
     make_dir(final_path)
     logging.info(f"Ripping data disc to: {incomplete_filename}")
     reporter = JobProgressReporter(getattr(job, "job_id", None))
@@ -637,7 +647,7 @@ def rip_data(job):
         logging.info("Data rip call successful")
         reporter.update(stage="ripping", percent=100.0, current_track=str(job.label), force=True)
         success = True
-    except (subprocess.CalledProcessError, OSError) as dd_error:
+    except (subprocess.CalledProcessError, OSError, ValueError) as dd_error:
         if isinstance(dd_error, subprocess.CalledProcessError):
             err = f"Data rip failed with code: {dd_error.returncode}({dd_error.output})"
         else:
@@ -955,8 +965,8 @@ def job_dupe_check(job):
     :return: True/False, dict/None
     """
     logging.debug(f"Trying to find jobs with matching Label={job.label}")
-    if job.label is None:
-        logging.info("Disc title 'None' not searched in database")
+    if not (job.label or "").strip():
+        logging.info("Disc title 'None' or empty not searched in database")
         return False
     else:
         previous_rips = Job.query.filter_by(label=job.label, status=JobState.SUCCESS.value)

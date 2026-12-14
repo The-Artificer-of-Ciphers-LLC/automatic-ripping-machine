@@ -128,6 +128,7 @@ def test_rip_audio_native_encoder_formats(tmp_path, monkeypatch, audio_format, e
     log_dir.mkdir(exist_ok=True)
 
     monkeypatch.setitem(cfg.arm_config, "AUDIO_FORMAT", audio_format)
+    monkeypatch.setitem(cfg.arm_config, "FFMPEG_CLI", "ffmpeg")
     monkeypatch.setitem(cfg.arm_config, "RAW_PATH", str(raw_dir))
     monkeypatch.setitem(cfg.arm_config, "COMPLETED_PATH", str(completed_dir))
 

@@ -13,7 +13,7 @@ from typing import Iterator, Optional
 from arm.config.config import default_config_paths
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_RDISK_RE = re.compile(r"^(/dev/)r(disk\d+(?:s\d+)?)$")
+_RDISK_RE = re.compile(r"^(/dev/)r?(disk\d+)(?:s\d+)?$")
 
 
 class DriveLockedError(RuntimeError):
@@ -40,7 +40,9 @@ def acquire_drive_lock(devpath: str, lock_dir: Optional[Path] = None) -> Iterato
     target_dir.mkdir(parents=True, exist_ok=True)
     lock_path = target_dir / f"{_drive_slug(devpath)}.lock"
 
-    fh = open(lock_path, "a+", encoding="utf-8")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    fh = os.fdopen(fd, "r+", encoding="utf-8")
     try:
         try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

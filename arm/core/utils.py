@@ -29,6 +29,7 @@ def get_local_ip() -> str:
 
 def clean_for_filename(string: str) -> str:
     """Clean up a string for safe use in a filename."""
+    string = (string or "").replace("\x00", "")
     string = re.sub(r"\[(.*?)]", "", string)
     string = re.sub(r"\s+", "-", string)
     string = string.replace(" : ", " - ")
@@ -37,7 +38,33 @@ def clean_for_filename(string: str) -> str:
     string = string.replace("\\", " - ")
     string = string.replace(" ", " - ")
     string = string.strip()
-    return re.sub(r"[^\w.() -]", "", string)
+    cleaned = re.sub(r"[^\w.() -]", "", string)
+    if not cleaned or not cleaned.strip(". "):
+        return ""
+    return cleaned
+
+
+_UNSAFE_PATH_CHARS_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def safe_path_component(value: str, fallback: str = "unnamed", max_bytes: int = 200) -> str:
+    """Return a single filesystem-safe path component, bounded in UTF-8 bytes."""
+    cleaned = _UNSAFE_PATH_CHARS_RE.sub("_", (value or "").replace("\x00", "").strip()).strip(". ")
+    if not cleaned:
+        return fallback
+    encoded = cleaned.encode("utf-8")
+    if len(encoded) > max_bytes:
+        cleaned = encoded[:max_bytes].decode("utf-8", errors="ignore").strip(". ")
+    return cleaned or fallback
+
+
+def ensure_within_dir(base_dir: str | os.PathLike[str], target: str | os.PathLike[str]) -> str:
+    """Verify ``target`` resolves inside ``base_dir`` and return its realpath."""
+    base_real = os.path.realpath(os.fspath(base_dir))
+    target_real = os.path.realpath(os.fspath(target))
+    if os.path.commonpath([base_real, target_real]) != base_real:
+        raise ValueError(f"Path escapes base directory: {target_real} not inside {base_real}")
+    return target_real
 
 
 def terminate_process_tree(pid: int | None, timeout: float = 5.0) -> None:
@@ -116,8 +143,15 @@ def _is_macos_cpu_temp_sensor(name: str) -> bool:
     return any(marker in lower for marker in _MACOS_CPU_TEMP_MARKERS)
 
 
+_IOKIT_THERMAL_LIBS: tuple | None = None
+
+
 def _load_iokit_thermal_libs():
-    """Load and configure IOKit and CoreFoundation ctypes bindings for HID thermal sensors."""
+    """Load and cache IOKit and CoreFoundation ctypes bindings for HID thermal sensors."""
+    global _IOKIT_THERMAL_LIBS
+    if _IOKIT_THERMAL_LIBS is not None:
+        return _IOKIT_THERMAL_LIBS
+
     iokit = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/IOKit.framework/IOKit")
     cf = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
 
@@ -125,6 +159,10 @@ def _load_iokit_thermal_libs():
     cf.CFStringCreateWithCString.restype = ctypes.c_void_p
     cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
     cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFGetTypeID.argtypes = [ctypes.c_void_p]
+    cf.CFGetTypeID.restype = ctypes.c_ulong
+    cf.CFStringGetTypeID.argtypes = []
+    cf.CFStringGetTypeID.restype = ctypes.c_ulong
     cf.CFNumberCreate.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
     cf.CFNumberCreate.restype = ctypes.c_void_p
     cf.CFDictionaryCreate.argtypes = [
@@ -153,7 +191,8 @@ def _load_iokit_thermal_libs():
     iokit.IOHIDServiceClientCopyEvent.restype = ctypes.c_void_p
     iokit.IOHIDEventGetFloatValue.argtypes = [ctypes.c_void_p, ctypes.c_int32]
     iokit.IOHIDEventGetFloatValue.restype = ctypes.c_double
-    return iokit, cf
+    _IOKIT_THERMAL_LIBS = (iokit, cf)
+    return _IOKIT_THERMAL_LIBS
 
 
 def _read_hid_sensor_temp(iokit, cf, svc: int, prod_key: int, utf8_enc: int) -> tuple[str, float | None]:
@@ -163,7 +202,7 @@ def _read_hid_sensor_temp(iokit, cf, svc: int, prod_key: int, utf8_enc: int) -> 
     prop = iokit.IOHIDServiceClientCopyProperty(svc, prod_key)
     if prop:
         try:
-            if cf.CFStringGetCString(prop, buf, 256, utf8_enc):
+            if cf.CFGetTypeID(prop) == cf.CFStringGetTypeID() and cf.CFStringGetCString(prop, buf, 256, utf8_enc):
                 name = buf.value.decode("utf-8", errors="replace")
         finally:
             cf.CFRelease(prop)
@@ -208,7 +247,8 @@ def get_macos_cpu_temp() -> float | None:
         client = iokit.IOHIDEventSystemClientCreate(None)
         if not client:
             return None
-        iokit.IOHIDEventSystemClientSetMatching(client, matching)
+        if matching:
+            iokit.IOHIDEventSystemClientSetMatching(client, matching)
         services = iokit.IOHIDEventSystemClientCopyServices(client)
         if not services:
             return None

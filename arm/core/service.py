@@ -17,7 +17,7 @@ from typing import Any
 
 import arm.config.config as arm_cfg
 import arm.db as arm_db
-from arm.core.utils import terminate_process_tree
+from arm.core.utils import safe_path_component, terminate_process_tree
 from arm.models.job import Job, JobState
 from arm.models.system_drives import SystemDrives
 from arm.models.track import Track
@@ -321,7 +321,7 @@ class ArmService:
         skip_transcode: bool | None = None,
         eject: bool | None = None,
         background: bool = True,
-    ) -> int | subprocess.Popen:
+    ) -> int:
         """Spawn ``arm.ripper.main`` for ``devpath`` without shell wrappers."""
         cmd = [sys.executable, "-m", "arm.ripper.main", "-d", devpath]
         popen_kwargs: dict[str, Any] = {}
@@ -391,15 +391,19 @@ class ArmService:
     ) -> None:
         """Update manual title metadata on a job."""
         self._ensure_db()
+        safe_title = safe_path_component(title, fallback="")
+        if not safe_title:
+            raise ValueError("Title cannot be empty or contain only invalid characters")
+        safe_year = safe_path_component(year, fallback="") if year else ""
         with arm_db.session_scope() as session:
             job = session.get(Job, int(job_id))
             if job is None:
                 raise ValueError(f"Job {job_id} not found")
-            job.title = title
-            job.title_manual = title
-            if year:
-                job.year = year
-                job.year_manual = year
+            job.title = safe_title
+            job.title_manual = safe_title
+            if safe_year:
+                job.year = safe_year
+                job.year_manual = safe_year
             if video_type:
                 job.video_type = video_type
                 job.video_type_manual = video_type

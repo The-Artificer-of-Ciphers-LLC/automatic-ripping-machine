@@ -6,7 +6,9 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import sys
+import tempfile
 from typing import Any
 
 import yaml
@@ -228,7 +230,12 @@ def _load_comments() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+_VALID_CONFIG_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 def _format_arm_value(key: str, value: Any) -> str:
+    if not _VALID_CONFIG_KEY_RE.match(str(key)):
+        raise ValueError(f"Invalid config key: {key!r}")
     if value is None:
         return f"{key}:\n"
     if isinstance(value, bool):
@@ -236,22 +243,42 @@ def _format_arm_value(key: str, value: Any) -> str:
     if isinstance(value, int):
         return f"{key}: {value}\n"
     text_value = str(value)
+    lowered = text_value.lower()
+    if lowered in ("true", "false"):
+        return f"{key}: {lowered}\n"
     try:
         post_value = int(text_value)
         return f"{key}: {post_value}\n"
     except ValueError:
-        return config_utils.arm_yaml_test_bool(key, text_value)
+        return f"{key}: {json.dumps(text_value)}\n"
+
+
+def _atomic_write_config(target: Path, content: str) -> None:
+    """Atomically write config text with 0o600 permissions."""
+    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".arm_cfg.", suffix=".tmp", dir=str(target.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def write_arm_config(config: dict[str, Any], target_path: str | Path) -> None:
     """Serialize an ARM config dictionary to YAML with section and key comments."""
     target = Path(target_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
     comments = _load_comments()
 
     if not comments:
-        with open(target, "w", encoding="utf-8") as settings_file:
-            yaml.safe_dump(dict(config), settings_file, sort_keys=False)
+        for key in config:
+            if not _VALID_CONFIG_KEY_RE.match(str(key)):
+                raise ValueError(f"Invalid config key: {key!r}")
+        _atomic_write_config(target, yaml.safe_dump(dict(config), sort_keys=False))
         return
 
     begin_header = comments.get("ARM_CFG_GROUPS", {}).get("BEGIN", "")
@@ -262,8 +289,7 @@ def write_arm_config(config: dict[str, Any], target_path: str | Path) -> None:
         lines.append(f"\n{comment}\n" if comment else "\n")
         lines.append(_format_arm_value(key, value))
 
-    with open(target, "w", encoding="utf-8") as settings_file:
-        settings_file.write("".join(lines))
+    _atomic_write_config(target, "".join(lines))
 
 
 def __getattr__(name: str) -> Any:
