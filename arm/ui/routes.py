@@ -13,6 +13,7 @@ import os
 import json
 from pathlib import Path, PurePath
 from werkzeug.exceptions import HTTPException
+from werkzeug.routing import ValidationError
 from flask import Flask, render_template, request, flash, \
     redirect, url_for, session   # noqa: F401
 from flask.logging import default_handler  # noqa: F401
@@ -101,6 +102,8 @@ def handle_exception(sent_error):
     # pass through HTTP errors
     if isinstance(sent_error, HTTPException):
         return sent_error
+    if isinstance(sent_error, ValidationError):
+        return render_template(constants.ERROR_PAGE, error=sent_error), 400
 
     app.logger.debug(f"Error: {sent_error}", exc_info=sent_error)
     if request.path.startswith('/json') or request.args.get('json'):
