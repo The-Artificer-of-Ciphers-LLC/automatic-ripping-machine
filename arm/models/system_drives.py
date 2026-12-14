@@ -180,6 +180,8 @@ class SystemDrives(Base):  # pylint: disable=too-many-instance-attributes
         try:
             if not get_platform().eject(self.mount, mode=method):
                 return f"Failed to {method} drive '{self.mount}'"
+        except (ValueError, OSError) as err:
+            return f"Failed to {method} drive '{self.mount}': {err}"
         finally:
             self.release_current_job()
         return None

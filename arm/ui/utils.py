@@ -77,8 +77,9 @@ def check_db_version(install_path, db_file):
     from alembic.config import Config  # noqa: F811
     import sqlite3
     import flask_migrate
+    import arm.db as arm_db
 
-    mig_dir = os.path.join(install_path, path_migrations)
+    mig_dir = str(Path(arm_db.__file__).resolve().parent / "migrations")
 
     config = Config()
     config.set_main_option("script_location", mig_dir)
@@ -93,17 +94,17 @@ def check_db_version(install_path, db_file):
 
         if not os.path.isfile(db_file):
             app.logger.debug("Can't create database file.  This could be a permissions issue.  Exiting...")
-        else:
-            # Only run the below if the db exists
-            # Check to see if db is at current revision
-            head_revision = script.get_current_head()
-            app.logger.debug("Alembic Head is: " + head_revision)
+            return
 
-            conn = sqlite3.connect(db_file)
-            c = conn.cursor()
+    head_revision = script.get_current_head()
+    app.logger.debug("Alembic Head is: " + str(head_revision))
 
+    conn = sqlite3.connect(db_file)
+    try:
+        c = conn.cursor()
         c.execute('SELECT version_num FROM alembic_version')
-        db_version = c.fetchone()[0]
+        row = c.fetchone()
+        db_version = row[0] if row else None
         app.logger.debug(f"Database version is: {db_version}")
         if head_revision == db_version:
             app.logger.info("Database is up to date")
@@ -118,13 +119,16 @@ def check_db_version(install_path, db_file):
             app.logger.info("Upgrade complete.  Validating version level...")
 
             c.execute("SELECT version_num FROM alembic_version")
-            db_version = c.fetchone()[0]
+            row = c.fetchone()
+            db_version = row[0] if row else None
             app.logger.debug(f"Database version is: {db_version}")
             if head_revision == db_version:
                 app.logger.info("Database is now up to date")
             else:
                 app.logger.error(f"Database is still out of date. "
                                  f"Head is {head_revision} and database is {db_version}.  Exiting arm.")
+    finally:
+        conn.close()
 
 
 def arm_alembic_get():
@@ -133,11 +137,10 @@ def arm_alembic_get():
     """
     from alembic.script import ScriptDirectory
     from alembic.config import Config
-
-    install_path = cfg.arm_config['INSTALLPATH']
+    import arm.db as arm_db
 
     # Get the arm alembic current head revision
-    mig_dir = os.path.join(install_path, path_migrations)
+    mig_dir = str(Path(arm_db.__file__).resolve().parent / "migrations")
     config = Config()
     config.set_main_option("script_location", mig_dir)
     script = ScriptDirectory.from_config(config)
@@ -150,8 +153,12 @@ def arm_db_get():
     """
     Get the Alembic Head revision
     """
-    alembic_db = AlembicVersion()
-    db_revision = alembic_db.query.first()
+    try:
+        alembic_db = AlembicVersion()
+        db_revision = alembic_db.query.first()
+    except SQLAlchemyError as exc:
+        app.logger.debug(f"Database version query failed: {exc}")
+        return None
     app.logger.debug(f"Database Head is: {db_revision.version_num if db_revision else None}")
     return db_revision
 
@@ -245,17 +252,18 @@ def arm_db_migrate():
     Migrate the existing database to the newest version, keeping user data
     """
     import flask_migrate
+    import arm.db as arm_db
 
-    install_path = cfg.arm_config['INSTALLPATH']
     db_file = cfg.arm_config['DBFILE']
-    mig_dir = os.path.join(install_path, path_migrations)
+    mig_dir = str(Path(arm_db.__file__).resolve().parent / "migrations")
 
     head_revision = arm_alembic_get()
     db_revision = arm_db_get()
+    db_ver = db_revision.version_num if db_revision else None
 
     app.logger.info(
         "Database out of date." +
-        f" Head is {head_revision} and database is {db_revision.version_num}." +
+        f" Head is {head_revision} and database is {db_ver}." +
         " Upgrading database...")
     with app.app_context():
         time = datetime.now()
@@ -269,15 +277,16 @@ def arm_db_migrate():
 
     # Check the update worked
     db_revision = arm_db_get()
-    app.logger.info(f"ARM head: {head_revision} database: {db_revision.version_num}")
-    if head_revision == db_revision.version_num:
+    db_ver = db_revision.version_num if db_revision else None
+    app.logger.info(f"ARM head: {head_revision} database: {db_ver}")
+    if head_revision == db_ver:
         app.logger.info("Database is now up to date")
         arm_db_initialise()
     else:
         app.logger.error(
             "Database is still out of date. " +
             f"Head is {head_revision} and database " +
-            f"is {db_revision.version_num}.  Exiting arm.")
+            f"is {db_ver}.  Exiting arm.")
 
 
 def arm_db_initialise():
@@ -559,7 +568,9 @@ def metadata_selector(func, query="", year="", imdb_id=""):
         if func == "search":
             return_function = call_omdb_api(str(query), str(year))
         elif func == "get_details":
-            return_function = call_omdb_api(title=str(query), year=str(year), imdb_id=str(imdb_id), plot="full")
+            return_function = call_omdb_api(
+                title=str(query), year=str(year) if year else "", imdb_id=imdb_id or "", plot="full"
+            )
     else:
         app.logger.debug("Unknown metadata selected")
     return return_function
@@ -644,7 +655,7 @@ def send_to_remote_db(job_id):
           f"&y={job.year}&imdb={job.imdb_id}" \
           f"&hnt={job.hasnicetitle}&l={job.label}&vt={job.video_type}"
     app.logger.debug(url.replace(api_key, "<api_key>"))
-    response = requests.get(url)
+    response = requests.get(url, timeout=30)
     req = json.loads(response.text)
     app.logger.debug("req= " + str(req))
     job_dict = job.get_d().items()
@@ -834,7 +845,7 @@ def job_id_validator(job_id):
     try:
         int(job_id.strip())
         valid = True
-    except AttributeError:
+    except (AttributeError, ValueError, TypeError):
         valid = False
     return valid
 
@@ -924,7 +935,7 @@ def get_git_revision_hash() -> str:
         # Trunkate to seven characters (aligns with the github commit values reported)
         git_hash = git_hash[:7]
         app.logger.debug(f"GIT revision: {git_hash}")
-    except subprocess.CalledProcessError as e:
+    except (subprocess.CalledProcessError, OSError) as e:
         app.logger.debug(f"GIT revision error: {e}")
 
     return git_hash
@@ -934,10 +945,10 @@ def get_git_revision_short_hash() -> str:
     """Get short hash of current git commit"""
     git_hash: str = 'unknown'
     try:
-        subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'],
-                                cwd=cfg.arm_config['INSTALLPATH'],
-                                stderr=subprocess.DEVNULL).decode('ascii').strip()
-    except subprocess.CalledProcessError as e:
+        git_hash = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'],
+                                           cwd=cfg.arm_config['INSTALLPATH'],
+                                           stderr=subprocess.DEVNULL).decode('ascii').strip()
+    except (subprocess.CalledProcessError, OSError) as e:
         app.logger.debug(f"GIT revision error: {e}")
 
     return git_hash
@@ -1008,7 +1019,7 @@ def git_check_version():
         remote_version = subprocess.check_output(
             'git show origin/HEAD:VERSION', shell=True, cwd=install_path, stderr=subprocess.DEVNULL
         ).decode('ascii').strip()
-    except subprocess.CalledProcessError as e:
+    except (subprocess.CalledProcessError, OSError) as e:
         app.logger.debug(f"Error - ARM Remote Version error: {e}")
         remote_version = "Unknown"
 

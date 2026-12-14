@@ -40,6 +40,7 @@ def test_arm_web_cli_runs_waitress_and_opens_browser(monkeypatch):
     from arm.cli.main import cli
     import arm.cli.commands_web as commands_web
     import arm.runui as runui
+    import arm.ui as arm_ui
     import waitress
 
     fake_app = MagicMock()
@@ -47,7 +48,7 @@ def test_arm_web_cli_runs_waitress_and_opens_browser(monkeypatch):
     serve_calls = []
     opened_urls = []
 
-    monkeypatch.setattr(commands_web, "create_app", lambda: fake_app)
+    monkeypatch.setattr(arm_ui, "create_app", lambda: fake_app)
     monkeypatch.setattr(runui, "startup", lambda flask_app=None: startup_calls.append(flask_app))
     monkeypatch.setattr(
         waitress,

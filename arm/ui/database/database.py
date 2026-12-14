@@ -41,15 +41,16 @@ def view_database():
 
     # Check for database file
     if os.path.isfile(cfg.arm_config['DBFILE']):
+        db_limit = int(armui_cfg.database_limit) if armui_cfg else 200
         jobs = db.paginate(
             db.select(Job).order_by(db.desc(Job.job_id)),
             page=page,
-            max_per_page=int(armui_cfg.database_limit),
+            max_per_page=db_limit,
             error_out=False,
         )
     else:
         app.logger.error('ERROR: /database no database, file doesnt exist')
-        jobs = {}
+        return redirect('/')
 
     session["page_title"] = "Database"
 

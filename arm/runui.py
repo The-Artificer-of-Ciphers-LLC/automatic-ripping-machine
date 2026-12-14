@@ -36,9 +36,10 @@ def handle_shutdown(signum, frame):
     sys.exit(0)
 
 
-# Register signal handlers
-signal.signal(signal.SIGTERM, handle_shutdown)      # systemd shutdown command
-signal.signal(signal.SIGINT, handle_shutdown)       # keyboard interrupt
+def register_signal_handlers():
+    """Register SIGTERM/SIGINT handlers when running the standalone Web UI."""
+    signal.signal(signal.SIGTERM, handle_shutdown)      # systemd shutdown command
+    signal.signal(signal.SIGINT, handle_shutdown)       # keyboard interrupt
 
 
 def is_docker():
@@ -72,6 +73,7 @@ def get_host():
 # Start ARM using waitress, default number of threads is "4", set ARM count to "40"
 # Higher thread count to accommodate slow blocking processes when the UI is polling the ripper during ripping
 if __name__ == '__main__':
+    register_signal_handlers()
     flask_app = create_app()
     host = get_host()
     port = cfg.arm_config['WEBSERVER_PORT']

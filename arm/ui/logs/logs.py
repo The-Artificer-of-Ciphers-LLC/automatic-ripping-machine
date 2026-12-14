@@ -71,11 +71,21 @@ def logreader():
 
     # We should use the job id and not get the raw logfile from the user
     # Maybe search database and see if we can match the logname with a previous rip ?
-    full_path = os.path.join(log_path, request.args.get('logfile'))
-    ui_utils.validate_logfile(request.args.get('logfile'), mode, Path(full_path))
+    logfile = request.args.get('logfile')
+    if not logfile:
+        raise ValidationError("logfile parameter is required")
+    full_path = os.path.join(log_path, logfile)
+    ui_utils.validate_logfile(logfile, mode, Path(full_path))
+
+    # Read only a file that resolves inside LOGPATH, then one bounded read per poll;
+    # the page asks again from X-Log-Offset (#1561, #1631).
+    log_root = os.path.realpath(log_path)
+    real_path = os.path.realpath(full_path)
+    if not real_path.startswith(log_root + os.sep):
+        raise ValidationError("logfile is outside the log folder")
 
     if mode == "download":
-        return send_file(full_path, as_attachment=True)
+        return send_file(real_path, as_attachment=True)
     if mode not in ("armcat", "full"):
         # No mode - error out
         raise ValidationError
@@ -83,12 +93,6 @@ def logreader():
         offset = max(0, int(request.args.get('offset', 0)))
     except ValueError:
         offset = 0
-    # Read only a file that resolves inside LOGPATH, then one bounded read per poll;
-    # the page asks again from X-Log-Offset (#1561, #1631).
-    log_root = os.path.realpath(log_path)
-    real_path = os.path.realpath(full_path)
-    if not real_path.startswith(log_root + os.sep):
-        raise ValidationError("logfile is outside the log folder")
     if mode == "armcat":
         # Compatibility snapshot for direct callers. The page polls raw bytes and
         # buffers lines in the browser, so partial and oversized lines cannot stall it.

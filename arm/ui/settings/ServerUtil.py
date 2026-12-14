@@ -104,7 +104,7 @@ class ServerUtil():
             _total, avail_bytes, disk_percent = get_volume_space(filepath)
             divisor = 1_000_000_000 if sys.platform == "darwin" else 1073741824
             disk_space = round(avail_bytes / divisor, 1)
-        except FileNotFoundError:
+        except OSError:
             disk_space = 0
             disk_percent = 0
             app.logger.debug("ARM folders not found")

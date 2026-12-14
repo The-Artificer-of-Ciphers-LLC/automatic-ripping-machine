@@ -45,6 +45,11 @@ def home():
                                db_update=db_update,
                                dbform=dbform)
 
+    if app.jinja_env.globals.get("armui_cfg") is None:
+        ui_utils.arm_db_cfg()
+        if app.jinja_env.globals.get("armui_cfg") is None:
+            app.jinja_env.globals.update(armui_cfg={"index_refresh": 2000, "database_limit": 200})
+
     # Get system details from Server Info and Config
     server = SystemInfo.query.filter_by(id="1").first()
     serverutil = ServerUtil()
@@ -78,12 +83,13 @@ def home():
                            arm_path=arm_path, media_path=media_path, stats=stats)
 
 
-def was_error(error):
+def was_error(error=None):
     """
     Catch all error page
     :return: Error page
     """
-    return render_template(constants.ERROR_PAGE, title='error', error=error)
+    err_msg = error if error is not None else request.args.get("error", "")
+    return render_template(constants.ERROR_PAGE, title='error', error=err_msg)
 
 
 def handle_exception(sent_error):

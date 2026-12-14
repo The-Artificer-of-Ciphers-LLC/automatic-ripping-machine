@@ -29,13 +29,17 @@ def call_omdb_api(title=None, year=None, imdb_id=None, plot="short"):
     :param plot: if plot should be short/full. Defaults "short"
     :return: dict of
     """
-    omdb_api_key = cfg.arm_config['OMDB_API_KEY']
+    omdb_api_key = cfg.arm_config.get('OMDB_API_KEY') or ""
+    if not omdb_api_key:
+        logger.debug("OMDB_API_KEY is empty; skipping OMDb lookup")
+        return None
     title_info = None
     # Default url
     str_url = f"https://www.omdbapi.com/?s={title}&plot={plot}&r=json&apikey={omdb_api_key}"
     # Build url for omdb
     if imdb_id:
-        str_url = f"https://www.omdbapi.com/?i={imdb_id}&plot={plot}&r=json&apikey={omdb_api_key}"
+        quoted_id = urllib.parse.quote(str(imdb_id))
+        str_url = f"https://www.omdbapi.com/?i={quoted_id}&plot={plot}&r=json&apikey={omdb_api_key}"
     elif title:
         # try:
         title = urllib.parse.quote(title)
@@ -46,6 +50,7 @@ def call_omdb_api(title=None, year=None, imdb_id=None, plot="short"):
             str_url = f"https://www.omdbapi.com/?s={title}&plot={plot}&r=json&apikey={omdb_api_key}"
     else:
         logger.debug("no params")
+        return None
     # connect to omdb and add background key
     try:
         title_info_json = urllib.request.urlopen(str_url, timeout=REQUEST_TIMEOUT).read()
@@ -54,8 +59,9 @@ def call_omdb_api(title=None, year=None, imdb_id=None, plot="short"):
         logger.debug(f"omdb - {title_info}")
         if 'Error' in title_info or title_info['Response'] == "False":
             title_info = None
-    except urllib.error.HTTPError as error:
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
         logger.error(f"omdb call failed with error - {error}")
+        title_info = None
     else:
         logger.debug("omdb - call was successful")
     return title_info
@@ -124,11 +130,15 @@ def get_tmdb_poster(search_query=None, year=None):
         return tmdb_process_poster(search_results, poster_base)
 
     # Search tmdb for tv series
-    url = f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}&query={search_query}"
-    response = requests.get(url, timeout=REQUEST_TIMEOUT)
-    search_results = json.loads(response.text)
+    url = f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}&query={urllib.parse.quote(str(search_query))}"
+    try:
+        response = requests.get(url, timeout=REQUEST_TIMEOUT)
+        search_results = json.loads(response.text)
+    except (requests.RequestException, ValueError) as err:
+        logger.debug(f"get_tmdb_poster tv search failed: {err}")
+        return None
     # logger.debug(json.dumps(response.json(), indent=4, sort_keys=True))
-    if search_results['total_results'] > 0:
+    if search_results.get('total_results', 0) > 0:
         logger.debug(search_results['total_results'])
         return tmdb_process_poster(search_results, poster_base)
     logger.debug("No results found")
@@ -174,10 +184,14 @@ def tmdb_search(search_query=None, year=None):
         return tmdb_process_results(poster_base, return_results, search_results, "movie")
     # Search for tv series
     logger.debug("tmdb_search - movie not found, trying tv series ")
-    url = f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}&query={search_query}"
-    response = requests.get(url, timeout=REQUEST_TIMEOUT)
-    search_results = json.loads(response.text)
-    if search_results['total_results'] > 0:
+    url = f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}&query={urllib.parse.quote(str(search_query))}"
+    try:
+        response = requests.get(url, timeout=REQUEST_TIMEOUT)
+        search_results = json.loads(response.text)
+    except (requests.RequestException, ValueError) as err:
+        logger.debug(f"tmdb_search tv failed: {err}")
+        return None
+    if search_results.get('total_results', 0) > 0:
         logger.debug(search_results['total_results'])
         return tmdb_process_results(poster_base, return_results, search_results, "series")
 
@@ -219,23 +233,29 @@ def tmdb_get_imdb(tmdb_id):
     """
     # https://api.themoviedb.org/3/movie/78?api_key=
     # &append_to_response=alternative_titles,changes,credits,images,keywords,lists,releases,reviews,similar,videos
-    tmdb_api_key = cfg.arm_config['TMDB_API_KEY']
+    tmdb_api_key = cfg.arm_config.get('TMDB_API_KEY') or ""
+    if not tmdb_api_key:
+        return None
     url = f"https://api.themoviedb.org/3/movie/{tmdb_id}?api_key={tmdb_api_key}&" \
           f"append_to_response=alternative_titles,credits,images,keywords,releases,reviews,similar,videos,external_ids"
     url_tv = f"https://api.themoviedb.org/3/tv/{tmdb_id}/external_ids?api_key={tmdb_api_key}"
     # Making a get request
-    response = requests.get(url, timeout=REQUEST_TIMEOUT)
-    search_results = json.loads(response.text)
-    # 'status_code' means id wasn't found
-    if 'status_code' in search_results:
-        # Try tv series
-        response = requests.get(url_tv, timeout=REQUEST_TIMEOUT)
-        tv_json = json.loads(response.text)
-        logger.debug(tv_json)
-        if 'status_code' not in tv_json:
-            return tv_json['imdb_id']
+    try:
+        response = requests.get(url, timeout=REQUEST_TIMEOUT)
+        search_results = json.loads(response.text)
+        # 'status_code' means id wasn't found
+        if 'status_code' in search_results:
+            # Try tv series
+            response = requests.get(url_tv, timeout=REQUEST_TIMEOUT)
+            tv_json = json.loads(response.text)
+            logger.debug(tv_json)
+            if 'status_code' not in tv_json:
+                return tv_json['imdb_id']
+            return None
+        return search_results['external_ids']['imdb_id']
+    except (requests.RequestException, ValueError, KeyError) as err:
+        logger.debug(f"tmdb_get_imdb failed: {err}")
         return None
-    return search_results['external_ids']['imdb_id']
 
 
 def tmdb_find(imdb_id):
@@ -244,15 +264,21 @@ def tmdb_find(imdb_id):
     :param str imdb_id: the IMDB id to lookup
     :return: dict in the standard 'arm' format
     """
-    tmdb_api_key = cfg.arm_config['TMDB_API_KEY']
+    tmdb_api_key = cfg.arm_config.get('TMDB_API_KEY') or ""
+    if not tmdb_api_key:
+        return None
     # The id comes from the job/web form; keep it a single path segment of the /find/ endpoint
     find_id = urllib.parse.quote(str(imdb_id), safe="")
     url = f"https://api.themoviedb.org/3/find/{find_id}?api_key={tmdb_api_key}&external_source=imdb_id"
     poster_size = "original"
     poster_base = f"https://image.tmdb.org/t/p/{poster_size}"
     # Making a get request
-    response = requests.get(url, timeout=REQUEST_TIMEOUT)
-    search_results = json.loads(response.text)
+    try:
+        response = requests.get(url, timeout=REQUEST_TIMEOUT)
+        search_results = json.loads(response.text)
+    except (requests.RequestException, ValueError) as err:
+        logger.debug(f"tmdb_find failed: {err}")
+        return None
     # logger.debug(f"tmdb_find = {search_results}")
     if len(search_results['movie_results']) > 0:
         # We want to push out everything even if we don't use it right now, it may be used later.
@@ -302,14 +328,25 @@ def tmdb_fetch_results(search_query, year, tmdb_api_key):
     # https://api.themoviedb.org/3/movie/78?api_key= # base url
     # Additional
     # &append_to_response=alternative_titles,changes,credits,images,keywords,lists,releases,reviews,similar,videos
+    tmdb_api_key = cfg.arm_config.get('TMDB_API_KEY') or ""
+    if not tmdb_api_key:
+        return {}, "https://image.tmdb.org/t/p/original", None
+    encoded_query = urllib.parse.quote(str(search_query or ""))
     if year:
-        url = f"https://api.themoviedb.org/3/search/movie?api_key={tmdb_api_key}&query={search_query}&year={year}"
+        url = (
+            f"https://api.themoviedb.org/3/search/movie?api_key={tmdb_api_key}"
+            f"&query={encoded_query}&year={urllib.parse.quote(str(year))}"
+        )
     else:
-        url = f"https://api.themoviedb.org/3/search/movie?api_key={tmdb_api_key}&query={search_query}"
+        url = f"https://api.themoviedb.org/3/search/movie?api_key={tmdb_api_key}&query={encoded_query}"
     # Valid poster sizes
     # "w92", "w154", "w185", "w342", "w500", "w780", "original"
     poster_size = "original"
     poster_base = f"https://image.tmdb.org/t/p/{poster_size}"
-    response = requests.get(url, timeout=REQUEST_TIMEOUT)
-    return_json = json.loads(response.text)
+    try:
+        response = requests.get(url, timeout=REQUEST_TIMEOUT)
+        return_json = json.loads(response.text)
+    except (requests.RequestException, ValueError) as err:
+        logger.debug(f"_tmdb_fetch_search_results failed: {err}")
+        return {}, poster_base, None
     return return_json, poster_base, response

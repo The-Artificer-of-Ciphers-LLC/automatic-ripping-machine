@@ -60,7 +60,10 @@ def mask_last(value, n=4):
 
 
 def is_read_only(path: os.PathLike) -> bool:
-    return not os.access(path, os.W_OK)
+    if os.path.exists(path):
+        return not os.access(path, os.W_OK)
+    parent = os.path.dirname(os.fspath(path)) or "."
+    return not os.access(parent, os.W_OK)
 
 
 route_settings.add_app_template_filter(mask_last, name='mask_last')
@@ -264,6 +267,7 @@ def save_abcde():
     """
     success = False
     abcde_cfg_str = ""
+    clean_abcde_str = ""
     form = AbcdeForm()
     if form.validate():
         app.logger.debug(f"routes.save_abcde: Saving new abcde.conf: {cfg.abcde_config_path}")
@@ -379,6 +383,7 @@ def drive_eject(eject_id):
     # toggle open/close (with non-critical error)
     if (error := drive.eject(method="toggle")) is not None:
         flash(error, "error")
+    db.session.commit()
     return redirect(url_for(REDIRECT_SETTINGS))
 
 
@@ -410,6 +415,13 @@ def drive_manual(manual_id):
     drive = SystemDrives.query.filter_by(drive_id=manual_id).first()
     if drive is None:
         flash(f"Drive {manual_id} not found", "danger")
+        return redirect('/settings')
+
+    if str(drive.mount or "").startswith(("drutil:", "ioreg:")):
+        drive_utils.drives_update()
+        drive = SystemDrives.query.filter_by(drive_id=manual_id).first()
+    if drive is None or str(drive.mount or "").startswith(("drutil:", "ioreg:")):
+        flash("No disc inserted in drive (tray is empty). Insert a disc and try again.", "warning")
         return redirect('/settings')
 
     try:

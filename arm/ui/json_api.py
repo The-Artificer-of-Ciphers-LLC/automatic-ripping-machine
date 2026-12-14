@@ -347,7 +347,9 @@ def read_all_log_lines(log_file):
 
 def search(search_query):
     """ Queries ARMui db for the movie/show matching the query"""
-    safe_search = re.sub(r'[^a-zA-Z\d]', '', search_query)
+    if not search_query:
+        return {}
+    safe_search = re.sub(r'[^a-zA-Z\d]', '', str(search_query))
     safe_search = f"%{safe_search}%"
     app.logger.debug('-' * 30)
 
@@ -501,7 +503,10 @@ def abandon_job(job_id):
         return json_return
 
     # Kill the process id
-    job = Job.query.get(int(job_id))
+    job = db.session.get(Job, int(job_id))
+    if job is None:
+        json_return['Error'] = f"Job {job_id} not found"
+        return json_return
     job.status = JobState.FAILURE.value
     try:
         terminate_process(job.pid)

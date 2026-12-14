@@ -54,9 +54,16 @@ def _pick_drive_devpath(drives: list[dict[str, Any]], drive: str | None) -> str:
 
 
 def _resolve_drive_devpath(svc: ArmService, drive: str | None) -> str:
-    devpath = _pick_drive_devpath(svc.list_drives(), drive)
+    drives = svc.list_drives()
+    devpath = _pick_drive_devpath(drives, drive)
     if _is_empty_macos_placeholder(devpath):
-        devpath = _pick_drive_devpath(svc.scan_drives(), drive)
+        drives = svc.scan_drives()
+        devpath = _pick_drive_devpath(drives, drive)
+    elif drive is not None and not drive.isdigit():
+        norm_target = _normalize_devpath(devpath)
+        known = {_normalize_devpath(str(item.get("mount") or item.get("devpath") or "")) for item in drives}
+        if norm_target not in known:
+            svc.scan_drives()
     if _is_empty_macos_placeholder(devpath):
         raise click.ClickException("No disc inserted in drive (tray is empty). Insert a disc and try again.")
     return devpath
