@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Collection of utility functions"""
+from __future__ import annotations
+
 import datetime
 import os
 import logging
+import shlex
 import subprocess
 import sys
 import shutil
@@ -20,6 +23,8 @@ import psutil
 
 import arm.config.config as cfg
 from arm.core.utils import clean_for_filename, get_local_ip  # noqa: F401
+from arm.platform import get_platform
+from arm.platform.macos import normalize_device_path
 from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import db  # needs to be imported before models
 from arm.models.job import Job, JobState
@@ -503,13 +508,82 @@ def rip_music(job, logfile):
     return False
 
 
+def build_data_dd_command(
+    devpath: str,
+    out_path: str,
+    extra_params: str = "",
+    is_macos: bool = False,
+) -> list[str]:
+    """Build the ``dd`` command argv list for ripping a data disc."""
+    params = shlex.split(extra_params or "")
+    if is_macos:
+        filtered: list[str] = []
+        for param in params:
+            if param == "status=progress":
+                logging.warning("Ignoring GNU dd flag 'status=progress' on macOS")
+                continue
+            filtered.append(param)
+        if not any(param.startswith("bs=") for param in filtered):
+            filtered.append("bs=2048")
+        params = filtered
+    return ["dd", f"if={devpath}", f"of={out_path}", *params]
+
+
+def _get_data_rip_method(job) -> str:
+    """Resolve the configured data disc rip method ('dd' or 'hdiutil')."""
+    method = (
+        getattr(getattr(job, "config", None), "DATA_RIP_METHOD", None)
+        or cfg.arm_config.get("DATA_RIP_METHOD")
+        or "dd"
+    )
+    return str(method).strip().lower()
+
+
+def _prepare_macos_data_rip(job, incomplete_filename: str, rip_method: str) -> list[str] | None:
+    """Prepare the macOS data rip command via dd or hdiutil, or fail the job if mount fails."""
+    if rip_method == "hdiutil":
+        mountpoint = get_platform().ensure_mounted(job.devpath)
+        if mountpoint is None:
+            err = f"Could not mount data disc {job.devpath} for hdiutil rip"
+            logging.error(err)
+            database_updater({"status": JobState.FAILURE.value, "errors": err}, job)
+            return None
+        return ["hdiutil", "makehybrid", "-iso", "-joliet", "-udf", "-o", incomplete_filename, str(mountpoint)]
+
+    if rip_method == "dd":
+        get_platform().unmount_for_raw_access(job.devpath)
+        _, raw_dev = normalize_device_path(job.devpath)
+        return build_data_dd_command(
+            raw_dev,
+            incomplete_filename,
+            cfg.arm_config.get("DATA_RIP_PARAMETERS", ""),
+            is_macos=True,
+        )
+
+    raise ValueError(f"Unsupported DATA_RIP_METHOD: {rip_method!r}")
+
+
+def _cleanup_raw_path(raw_path: str) -> None:
+    """Remove temporary raw directory, logging any OS error."""
+    try:
+        logging.info(f"Trying to remove raw_path: '{raw_path}'")
+        shutil.rmtree(raw_path)
+    except OSError as error:
+        logging.error(f"Error: {error.filename} - {error.strerror}.")
+
+
 def rip_data(job):
     """
-    Rip data disc using dd on the command line\n
+    Rip data disc using dd (or hdiutil on macOS) on the command line\n
     :param job: Current job
     :return: True/False for success/fail
     """
     success = False
+    is_macos = sys.platform == "darwin"
+    rip_method = _get_data_rip_method(job) if is_macos else "dd"
+    if is_macos and rip_method not in ("dd", "hdiutil"):
+        raise ValueError(f"Unsupported DATA_RIP_METHOD: {rip_method!r}")
+
     if job.label == "" or job.label is None:
         job.label = "data-disc"
     # get filesystem in order
@@ -529,15 +603,27 @@ def rip_data(job):
         # A disc with the same label was ripped before - use a new folder rather than skip the move
         final_path = f"{final_path}_{round(time.time() * 100)}"
         full_final_file = os.path.join(final_path, f"{str(job.label)}.iso")
-    incomplete_filename = os.path.join(raw_path, str(job.label) + ".part")
+    ext = ".iso" if (is_macos and rip_method == "hdiutil") else ".part"
+    incomplete_filename = os.path.join(raw_path, str(job.label) + ext)
     make_dir(final_path)
     logging.info(f"Ripping data disc to: {incomplete_filename}")
-    # Added from pull 366
-    cmd = f'dd if="{job.devpath}" of="{incomplete_filename}" {cfg.arm_config["DATA_RIP_PARAMETERS"]} 2>> ' \
-          f'{os.path.join(job.config.LOGPATH, job.logfile)}'
-    logging.debug(f"Sending command: {cmd}")
     try:
-        subprocess.check_output(cmd, shell=True).decode("utf-8")
+        if is_macos:
+            cmd = _prepare_macos_data_rip(job, incomplete_filename, rip_method)
+            if cmd is None:
+                _cleanup_raw_path(raw_path)
+                return False
+            logging.debug(f"Sending command: {cmd}")
+            log_file = os.path.join(job.config.LOGPATH, job.logfile)
+            with open(log_file, "ab") as log_fh:
+                subprocess.check_output(cmd, stderr=log_fh)
+        else:
+            # Added from pull 366
+            cmd = f'dd if="{job.devpath}" of="{incomplete_filename}" {cfg.arm_config["DATA_RIP_PARAMETERS"]} 2>> ' \
+                  f'{os.path.join(job.config.LOGPATH, job.logfile)}'
+            logging.debug(f"Sending command: {cmd}")
+            subprocess.check_output(cmd, shell=True).decode("utf-8")
+
         logging.info(f"Moving data-disc from '{incomplete_filename}' to '{full_final_file}'")
         if not move_files_main(incomplete_filename, full_final_file, final_path):
             # Don't remove raw_path below, the image there is the only copy
@@ -547,17 +633,17 @@ def rip_data(job):
             return False
         logging.info("Data rip call successful")
         success = True
-    except subprocess.CalledProcessError as dd_error:
-        err = f"Data rip failed with code: {dd_error.returncode}({dd_error.output})"
+    except (subprocess.CalledProcessError, OSError) as dd_error:
+        if isinstance(dd_error, subprocess.CalledProcessError):
+            err = f"Data rip failed with code: {dd_error.returncode}({dd_error.output})"
+        else:
+            err = f"Data rip failed: {dd_error}"
         logging.error(err)
-        os.unlink(incomplete_filename)
+        if os.path.exists(incomplete_filename):
+            os.unlink(incomplete_filename)
         args = {"status": JobState.FAILURE.value, "errors": err}
         database_updater(args, job)
-    try:
-        logging.info(f"Trying to remove raw_path: '{raw_path}'")
-        shutil.rmtree(raw_path)
-    except OSError as error:
-        logging.error(f"Error: {error.filename} - {error.strerror}.")
+    _cleanup_raw_path(raw_path)
     return success
 
 
