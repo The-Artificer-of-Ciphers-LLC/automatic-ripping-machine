@@ -132,7 +132,7 @@ class LinuxPlatform:
 
         try:
             return CDS(fcntl.ioctl(disk_check, _CDROM_DRIVE_STATUS, 0))
-        except OSError as err:
+        except (OSError, ValueError) as err:
             logging.warning("Failed to check status for '%s': %s", devpath, err)
             return CDS.NO_INFO
         finally:
@@ -219,7 +219,13 @@ class LinuxPlatform:
         return f"dev:{devpath}"
 
     def makemkv_settings_path(self) -> Path:
-        """Return ~/.MakeMKV/settings.conf."""
+        """Return /home/arm/.MakeMKV/settings.conf in container/service setups, else ~/.MakeMKV/settings.conf."""
+        arm_home = Path("/home/arm")
+        try:
+            if arm_home.is_dir():
+                return arm_home / ".MakeMKV" / "settings.conf"
+        except OSError:
+            pass
         return Path.home() / ".MakeMKV" / "settings.conf"
 
     def detect_hw_encoders(self, handbrake_cli: str, ffmpeg_cli: str) -> HwEncoderCapabilities:
@@ -227,7 +233,7 @@ class LinuxPlatform:
         del ffmpeg_cli
         caps = HwEncoderCapabilities()
         try:
-            output = arm_subprocess(f"nice {handbrake_cli}", shell=True, check=True)
+            output = arm_subprocess(["nice", handbrake_cli], check=True)
         except CalledProcessError:
             return caps
 

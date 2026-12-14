@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import socket
 import sys
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 import musicbrainzngs as mb
 import werkzeug
@@ -188,12 +189,37 @@ def get_disc_info(job, discid: str) -> str:
         # Debugging, will dump the entire xml/json data from musicbrainz
         # logging.debug(f"disc_info: {disc_info}")
 
-    except mb.WebServiceError as exc:
+    except (mb.WebServiceError, TimeoutError, OSError, ET.ParseError) as exc:
         logging.error(f"Cant reach MB or cd not found ? - ERROR: {exc}")
         u.database_updater(False, job)
         disc_info = ""
 
     return disc_info
+
+
+def _extract_release_artist(release: dict) -> str:
+    """Extract artist credit string from a MusicBrainz release dict."""
+    phrase = release.get("artist-credit-phrase")
+    if phrase:
+        return str(phrase)
+    credits_list = release.get("artist-credit") or []
+    parts: list[str] = []
+    for item in credits_list:
+        if isinstance(item, dict) and "artist" in item:
+            parts.append(str(item["artist"].get("name") or ""))
+        elif isinstance(item, str):
+            parts.append(item)
+    joined = "".join(parts).strip()
+    return joined or "Unknown Artist"
+
+
+def _find_cd_medium(release: dict) -> dict | None:
+    """Return the first CD-compatible medium in ``release`` (or None)."""
+    for medium in release.get("medium-list") or []:
+        fmt = str(medium.get("format") or "").strip()
+        if not fmt or fmt in ("CD", "Enhanced CD", "CD-R", "CD-RW") or "CD" in fmt:
+            return medium
+    return None
 
 
 def check_musicbrainz_data(job, disc_info: dict) -> str:
@@ -248,21 +274,19 @@ def check_musicbrainz_data(job, disc_info: dict) -> str:
             # Loop through release data and find first that is a CD
             for i in range(len(release_list)):
                 logging.debug(f"Checking release: [{i}] if CD")
-                medium_list = release_list[i].get('medium-list', [])
-                # Check that medium_list is valid (has data) and that we have returned a CD
-                # possible values are "12' Vinyl" or "CD" from testing
-                if medium_list and medium_list[0].get('format') == "CD":
+                release = release_list[i]
+                medium = _find_cd_medium(release)
+                if medium is not None:
                     logging.info(f"Release [{i}] is a CD, tracking on...")
                     logging.debug("-" * 50)
-                    process_tracks(job, medium_list[0].get('track-list'))
+                    process_tracks(job, medium.get('track-list') or [])
                     logging.debug("-" * 50)
 
                     # Update ARM with disc info
-                    release = disc_info['disc']['release-list'][i]
                     new_year = check_date(release)
                     title = str(release.get('title', 'no title'))
-                    artist = release['artist-credit'][0]['artist']['name']
-                    no_of_titles = disc_info['disc']['offset-count']
+                    artist = _extract_release_artist(release)
+                    no_of_titles = disc_info['disc'].get('offset-count', 0)
                     artist_title = artist + " " + title
                     job.artist = artist
                     job.album = title
@@ -282,7 +306,8 @@ def check_musicbrainz_data(job, disc_info: dict) -> str:
                     logging.debug(f"musicbrain works -  New title is {title}  New Year is: {new_year}")
 
                     # Get album art work
-                    logging.info(f"do have artwork?======{release['cover-art-archive']['artwork']}")
+                    has_art = (release.get('cover-art-archive') or {}).get('artwork', 'false')
+                    logging.info(f"do have artwork?======{has_art}")
                     if get_cd_art(job, disc_info):
                         logging.debug("we got an art image")
                     else:
@@ -296,12 +321,13 @@ def check_musicbrainz_data(job, disc_info: dict) -> str:
     # No check on release is done here, assuming cdstub is limited to CDs
     elif 'cdstub' in disc_info:
         logging.info("Processing as a cdstub")
-        process_tracks(job, disc_info['cdstub']['track-list'], is_stub=True)
+        stub = disc_info['cdstub']
+        process_tracks(job, stub.get('track-list') or [], is_stub=True)
 
         # Update ARM with disc info
-        title = str(disc_info['cdstub']['title'])
-        artist = disc_info['cdstub']['artist']
-        no_of_titles = disc_info['cdstub']['track-count']
+        title = str(stub.get('title') or 'Unknown Album')
+        artist = str(stub.get('artist') or 'Unknown Artist')
+        no_of_titles = stub.get('track-count', 0)
         new_year = ''
         artist_title = artist + " " + title
         job.artist = artist
@@ -392,16 +418,17 @@ def get_title(discid: str, job) -> str:
             disc_info = mb.get_releases_by_discid(discid, includes=['artist-credits'])
         logging.debug(f"disc_info: {disc_info}")
         logging.debug(f"discid = {discid}")
-        if 'disc' in disc_info:
-            title = str(disc_info['disc']['release-list'][0]['title'])
-            # Start setting our db stuff
-            artist = str(disc_info['disc']['release-list'][0]['artist-credit'][0]['artist']['name'])
-            crc_id = str(disc_info['disc']['release-list'][0]['id'])
+        if 'disc' in disc_info and disc_info['disc'].get('release-list'):
+            rel = disc_info['disc']['release-list'][0]
+            title = str(rel.get('title') or 'Unknown Album')
+            artist = _extract_release_artist(rel)
+            crc_id = str(rel.get('id') or '')
         elif 'cdstub' in disc_info:
-            title = str(disc_info['cdstub']['title'])
-            artist = str(disc_info['cdstub']['artist'])
+            stub = disc_info['cdstub']
+            title = str(stub.get('title') or 'Unknown Album')
+            artist = str(stub.get('artist') or 'Unknown Artist')
             # Different id format, but what can you do?
-            crc_id = str(disc_info['cdstub']['id'])
+            crc_id = str(stub.get('id') or '')
         else:
             u.database_updater(False, job)
             return "not identified"
@@ -417,7 +444,7 @@ def get_title(discid: str, job) -> str:
         }
         u.database_updater(args, job)
         return clean_title
-    except (mb.WebServiceError, KeyError):
+    except (mb.WebServiceError, KeyError, IndexError, TimeoutError, OSError, ET.ParseError):
         u.database_updater(False, job)
         return "not identified"
 
@@ -537,7 +564,7 @@ def process_tracks(job, mb_track_list: dict, is_stub=False):
         if is_stub:
             title = track.get('title', f"Untitled track {label}")
         else:
-            title = track['recording']['title']
+            title = (track.get('recording') or {}).get('title', f"Untitled track {label}")
         if label != str(trackno):
             logging.debug(f"Track {trackno} is labelled {label} on the release")
         u.put_track(job, trackno, track_leng, "n/a", 0.1, False, "ABCDE", title)

@@ -281,6 +281,7 @@ def test_macos_eject_modes(monkeypatch):
     from arm.platform.macos import MacOSPlatform
 
     calls = []
+    monkeypatch.setattr("arm.platform.macos._resolve_drutil_index", lambda _dev: None)
     monkeypatch.setattr(
         "subprocess.run",
         lambda cmd, **kw: calls.append(cmd) or type("R", (), {"returncode": 0, "stdout": b""})(),

@@ -185,7 +185,7 @@ class Job(Base):
             logging.info("No disk label Available. Trying lsdvd")
             lsdvd_target = self.mountpoint if sys.platform == "darwin" and self.mountpoint else devpath
             command = f"lsdvd {shlex.quote(str(lsdvd_target))} | grep 'Disc Title' | cut -d ' ' -f 3-"
-            lsdvdlbl = str(subprocess.check_output(command, shell=True).strip(), 'utf-8')
+            lsdvdlbl = subprocess.check_output(command, shell=True).strip().decode("utf-8", errors="replace")
             self.label = lsdvdlbl
 
     def __str__(self):
@@ -214,6 +214,8 @@ class Job(Base):
             return
         if info.label:
             self.label = info.label
+        if info.mountpoint:
+            self.mountpoint = info.mountpoint
         self.disctype = info.disctype
 
     def get_pid(self) -> None:
@@ -281,10 +283,14 @@ class Job(Base):
         from arm.ripper import music_brainz
 
         # Use the music label if we can find it - defaults to music_cd.log
-        disc_id = music_brainz.get_disc_id(self)
-        logging.debug(f"music_id: {disc_id}")
-        mb_title = music_brainz.get_title(disc_id, self)
-        logging.debug(f"mm_title: {mb_title}")
+        try:
+            disc_id = music_brainz.get_disc_id(self)
+            logging.debug(f"music_id: {disc_id}")
+            mb_title = music_brainz.get_title(disc_id, self)
+            logging.debug(f"mm_title: {mb_title}")
+        except Exception as exc:
+            logging.warning(f"Audio CD identification failed ({exc}); using default log name.")
+            return "music_cd"
 
         if mb_title == "not identified":
             self.label = self.title = mb_title

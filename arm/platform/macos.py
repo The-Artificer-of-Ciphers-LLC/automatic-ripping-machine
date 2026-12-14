@@ -24,7 +24,9 @@ from arm.platform.base import (
 
 _DISK_DEV_RE = re.compile(r"^(?:/dev/)?r?(disk\d+(?:s\d+)?)$")
 _MAKEMKV_FLIST_RE = re.compile(r"^\s*(\d+)\s*:\s*[^,]+,\s*([^,\s]+)")
-_DRUTIL_LIST_RE = re.compile(r"^\s*(\d+)\s+(.+?)\s{2,}(\S+)\s+(\S+)\s+(\S+)\s*$")
+_DRUTIL_LIST_RE = re.compile(
+    r"^\s*(\d+)\s+(.+?)\s{2,}(\S+)\s+(USB|FireWire|ATAPI|SATA|SAS|Thunderbolt|PCI|SCSI|Unknown)\s+(.+?)\s*$"
+)
 _MAKEMKV_APP_BIN = Path("/Applications/MakeMKV.app/Contents/MacOS/makemkvcon")
 _IOREG_CLASSES: tuple[tuple[str, tuple[bool, bool, bool]], ...] = (
     ("IOBDBlockStorageDevice", (True, True, True)),
@@ -36,8 +38,8 @@ _IOREG_CLASSES: tuple[tuple[str, tuple[bool, bool, bool]], ...] = (
 def _run_plist(cmd: list[str]) -> Any:
     """Run a command returning XML plist output and parse it, or return None."""
     try:
-        res = subprocess.run(cmd, capture_output=True, check=False)
-    except OSError as err:
+        res = subprocess.run(cmd, capture_output=True, timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError) as err:
         logging.debug("Command %s failed: %s", cmd, err)
         return None
 
@@ -95,8 +97,8 @@ def normalize_device_path(devpath: str) -> tuple[str, str]:
     Returns ``(block_dev, raw_dev)``, e.g. ``("/dev/disk2", "/dev/rdisk2")``.
     """
     cleaned = devpath.strip().rstrip("/")
-    if not cleaned:
-        raise ValueError("Device path must not be empty")
+    if not cleaned or cleaned.startswith("-"):
+        raise ValueError(f"Invalid macOS device path: {devpath!r}")
 
     match = _DISK_DEV_RE.match(cleaned)
     if match:
@@ -136,8 +138,8 @@ def _find_bsd_name(node: dict[str, Any]) -> Optional[str]:
 def _parse_drutil_list() -> list[dict[str, str]]:
     """Run ``drutil list`` and return parsed drive rows with index, vendor, product, rev, bus."""
     try:
-        res = subprocess.run(["drutil", "list"], capture_output=True, text=True, check=False)
-    except OSError:
+        res = subprocess.run(["drutil", "list"], capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
         return []
     if getattr(res, "returncode", 1) != 0:
         return []
@@ -247,6 +249,7 @@ def _parse_ioreg_entry(
 
 def _classify_mountpoint(mountpoint: Path, media_type: str) -> str:
     """Determine ARM disctype from a mounted optical disc's directory layout."""
+    del media_type
     if (mountpoint / "BDMV").is_dir():
         return "bluray"
     if (mountpoint / "VIDEO_TS").is_dir():
@@ -254,10 +257,11 @@ def _classify_mountpoint(mountpoint: Path, media_type: str) -> str:
     if (mountpoint / "HVDVD_TS").is_dir():
         return "dvd"
     audio_ts = mountpoint / "AUDIO_TS"
-    if audio_ts.is_dir() and any(audio_ts.iterdir()):
+    try:
+        if audio_ts.is_dir() and any(audio_ts.iterdir()):
+            return "data"
+    except OSError:
         return "data"
-    if "BD" in media_type.upper():
-        return "bluray"
     return "data"
 
 
@@ -327,10 +331,14 @@ def _populate_disc_from_slices(block_dev: str, disc: DiscInfo) -> None:
 
 def _drutil_status(drive_idx: Optional[str] = None) -> CDS:
     """Query tray/media status via ``drutil [-drive N] status``."""
-    cmd = ["drutil", "-drive", drive_idx, "status"] if drive_idx else ["drutil", "status"]
+    if drive_idx is not None and not str(drive_idx).isdigit():
+        return CDS.NO_INFO
+    cmd = ["drutil", "-drive", str(drive_idx), "status"] if drive_idx else ["drutil", "status"]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    except OSError:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return CDS.NO_INFO
+    if getattr(res, "returncode", 1) != 0:
         return CDS.NO_INFO
 
     output = getattr(res, "stdout", "") or ""
@@ -346,6 +354,23 @@ def _drutil_status(drive_idx: Optional[str] = None) -> CDS:
     if "type:" in lower:
         return CDS.DISC_OK
     return CDS.NO_INFO
+
+
+def _resolve_drutil_index(devpath: str) -> Optional[str]:
+    """Resolve a ``drutil`` numeric drive index for ``devpath`` when determinable."""
+    if devpath.startswith("drutil:"):
+        idx = devpath.split(":", 1)[1].strip()
+        return idx if idx.isdigit() else None
+    entries = _parse_drutil_list()
+    if len(entries) == 1:
+        return entries[0]["index"]
+    if devpath.startswith("/dev/"):
+        info = _diskutil_info(devpath)
+        media_name = str(info.get("MediaName") or "").lower()
+        for entry in entries:
+            if entry["product"].lower() in media_name:
+                return entry["index"]
+    return None
 
 
 class MacOSPlatform:
@@ -410,9 +435,9 @@ class MacOSPlatform:
     def get_tray_status(self, devpath: str) -> CDS:
         """Query optical drive tray/disc status via diskutil and drutil."""
         if devpath.startswith("drutil:"):
-            return _drutil_status(devpath.split(":", 1)[1])
+            return _drutil_status(_resolve_drutil_index(devpath))
         if devpath.startswith("ioreg:"):
-            return _drutil_status(None)
+            return _drutil_status(_resolve_drutil_index(devpath))
         try:
             block_dev, _ = normalize_device_path(devpath)
         except ValueError:
@@ -425,7 +450,7 @@ class MacOSPlatform:
         if info.get("MountPoint"):
             return CDS.DISC_OK
 
-        return _drutil_status(None)
+        return _drutil_status(_resolve_drutil_index(block_dev))
 
     def probe_disc(self, devpath: str) -> DiscInfo:
         """Probe inserted disc properties via diskutil info and mountpoint layout."""
@@ -465,7 +490,10 @@ class MacOSPlatform:
         if isinstance(mount, str) and mount:
             return Path(mount)
 
-        subprocess.run(["diskutil", "mountDisk", block_dev], capture_output=True, check=False)
+        try:
+            subprocess.run(["diskutil", "mountDisk", block_dev], capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
         info = _diskutil_info(block_dev)
         mount = info.get("MountPoint")
         if isinstance(mount, str) and mount:
@@ -476,7 +504,10 @@ class MacOSPlatform:
             slice_mount = slice_info.get("MountPoint")
             if isinstance(slice_mount, str) and slice_mount:
                 return Path(slice_mount)
-            subprocess.run(["diskutil", "mount", slice_dev], capture_output=True, check=False)
+            try:
+                subprocess.run(["diskutil", "mount", slice_dev], capture_output=True, timeout=30, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
             slice_info = _diskutil_info(slice_dev)
             slice_mount = slice_info.get("MountPoint")
             if isinstance(slice_mount, str) and slice_mount:
@@ -488,11 +519,19 @@ class MacOSPlatform:
         """Unmount filesystem without ejecting so raw device access succeeds."""
         block_dev, _ = normalize_device_path(devpath)
         cmd = ["diskutil", "unmountDisk", "force", block_dev] if force else ["diskutil", "unmountDisk", block_dev]
-        res = subprocess.run(cmd, capture_output=True, check=False)
-        if getattr(res, "returncode", 0) != 0 and not force:
-            res = subprocess.run(["diskutil", "unmountDisk", "force", block_dev], capture_output=True, check=False)
-        if getattr(res, "returncode", 0) != 0:
-            logging.warning("diskutil unmountDisk failed for %s", block_dev)
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=30, check=False)
+            if getattr(res, "returncode", 0) != 0 and not force:
+                res = subprocess.run(
+                    ["diskutil", "unmountDisk", "force", block_dev],
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+            if getattr(res, "returncode", 0) != 0:
+                logging.warning("diskutil unmountDisk failed for %s", block_dev)
+        except (OSError, subprocess.SubprocessError) as err:
+            logging.warning("diskutil unmountDisk failed for %s: %s", block_dev, err)
 
     def eject(self, devpath: str, mode: str = "eject") -> bool:
         """Control the optical drive tray ('eject', 'close', or 'toggle')."""
@@ -500,29 +539,35 @@ class MacOSPlatform:
             raise ValueError(f"Unsupported eject mode: {mode!r}")
 
         if devpath.startswith(("drutil:", "ioreg:")):
-            prefix = ["drutil", "-drive", devpath.split(":", 1)[1], "tray"] if devpath.startswith("drutil:") else [
-                "drutil",
-                "tray",
-            ]
+            idx = _resolve_drutil_index(devpath)
+            prefix = ["drutil", "-drive", idx, "tray"] if idx else ["drutil", "tray"]
             if mode == "toggle":
                 action = "close" if self.get_tray_status(devpath) == CDS.TRAY_OPEN else "open"
             elif mode == "eject":
                 action = "open"
             else:
                 action = mode
-            res = subprocess.run(prefix + [action], capture_output=True, check=False)
+            try:
+                res = subprocess.run(prefix + [action], capture_output=True, timeout=30, check=False)
+            except (OSError, subprocess.SubprocessError):
+                return False
             return getattr(res, "returncode", 1) == 0
 
         block_dev, _ = normalize_device_path(devpath)
+        idx = _resolve_drutil_index(block_dev)
+        drutil_prefix = ["drutil", "-drive", idx, "tray"] if idx else ["drutil", "tray"]
         if mode == "eject":
             cmd = ["diskutil", "eject", block_dev]
         elif mode == "close":
-            cmd = ["drutil", "tray", "close"]
+            cmd = drutil_prefix + ["close"]
         else:
             status = self.get_tray_status(block_dev)
-            cmd = ["drutil", "tray", "close"] if status == CDS.TRAY_OPEN else ["drutil", "tray", "eject"]
+            cmd = drutil_prefix + (["close"] if status == CDS.TRAY_OPEN else ["eject"])
 
-        res = subprocess.run(cmd, capture_output=True, check=False)
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return False
         return getattr(res, "returncode", 1) == 0
 
     def resolve_makemkv_binary(self) -> Optional[Path]:
@@ -534,8 +579,12 @@ class MacOSPlatform:
 
     def resolve_makemkv_disc_arg(self, devpath: str) -> str:
         """Map a device path to MakeMKV's disc:<n> argument via makemkvcon, or dev:<raw_dev>."""
-        if devpath.startswith(("dev:", "disc:")):
+        if devpath.startswith("disc:") and devpath[5:].isdigit():
             return devpath
+        if devpath.startswith("dev:/dev/"):
+            return devpath
+        if devpath.startswith(("drutil:", "ioreg:")):
+            return ""
         block_dev, raw_dev = normalize_device_path(devpath)
         targets = {raw_dev, block_dev}
         binary = str(self.resolve_makemkv_binary() or "makemkvcon")
