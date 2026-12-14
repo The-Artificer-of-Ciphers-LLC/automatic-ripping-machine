@@ -78,15 +78,15 @@ Work is organized into **3 stackable PR milestones**. Each milestone compiles, p
 *Zero Linux behavior change; makes `arm` importable and testable on macOS without Flask or `pyudev`.*
 
 #### 5.1.1 Standalone Database & Alembic Layer (`arm/db.py`)
-- Create `arm/db.py` owning SQLAlchemy `Base` (`DeclarativeBase`), lazy `init_db(db_url: str)`, `get_engine()`, `get_session()` (`scoped_session`), and `session_scope()`.
+- Create `arm/db.py` owning SQLAlchemy `Base` (`sqlalchemy.orm.declarative_base()`, compatible with both SQLAlchemy 1.4 and 2.0 on Python 3.9–3.12), lazy `init_db(db_url: str)`, `get_engine()`, `get_session()` (`scoped_session`), and `session_scope()`.
 - Attach a SQLite `connect` event listener enabling:
   - `PRAGMA journal_mode=WAL;`
   - `PRAGMA busy_timeout=5000;`
   - `PRAGMA foreign_keys=ON;`
 - Provide Flask-free Alembic helpers (`run_migrations(db_url, migrations_dir)`, `get_db_revision(db_url)`, `get_head_revision(migrations_dir)`) using `alembic.config.Config` and `alembic.command.upgrade`.
-- Update `arm/migrations/env.py` to use `config.get_main_option("sqlalchemy.url")` when invoked standalone, falling back to Flask `current_app` only when run via `Flask-Migrate`.
-- Add a forward Alembic migration from `edf2272c0a9d` on `job` and `system_drives`:
-  - Widen `job.devpath` (`String(15)` → `String(64)` for `/dev/rdiskNN`), `job.mountpoint` (`String(20)` → `String(255)` for `/Volumes/<Title>`), and `system_drives.connection` (`String(5)` → `String(32)` for `Thunderbolt`/`USB` strings).
+- Update `arm/migrations/env.py` to use `config.get_main_option("sqlalchemy.url")` when invoked standalone, falling back to Flask `current_app` only when run via `Flask-Migrate`, and enable `render_as_batch=True` for SQLite.
+- Add a forward Alembic migration from `edf2272c0a9d` using `with op.batch_alter_table(...)` on `job`, `system_drives`, and `system_info`:
+  - Widen `job.devpath` (`String(15)` → `String(64)` for `/dev/rdiskNN`), `job.mountpoint` (`String(20)` → `String(255)` for `/Volumes/<Title>`), `system_drives.connection` (`String(5)` → `String(32)` for `Thunderbolt`/`USB` strings), and `system_info.cpu` (`String(20)` → `String(100)` for Apple Silicon/Intel brand strings).
   - Add nullable structured progress columns on `job` alongside existing `stage` (`String(63)`): `progress_percent` (`Float`, nullable), `eta` (`String(64)`, nullable), and `current_track` (`String(64)`, nullable).
 
 #### 5.1.2 Decoupled Models (`arm/models/`)
@@ -247,6 +247,32 @@ Implemented with `click` + `rich`, supporting `--json` on all query/control comm
   - PR 1: `[FEATURE] Decouple ARM core DB/config/metadata and add cross-platform pytest CI`
   - PR 2: `[FEATURE] Add platform abstraction layer and native macOS media ripping backend`
   - PR 3: `[FEATURE] Add macOS CLI, DiskArbitration watcher, localhost UI support, and macOS wiki docs`
+
+---
+
+### Milestone 4: Fork QA, Hardware Verification & Upstream PR Submission Workflow
+*Establishes the repeatable fork-first QA, real-hardware optical disc verification, upstream rebase/sync, and clean stacked-PR submission process into `automatic-ripping-machine/automatic-ripping-machine`.*
+
+#### 5.4.1 Fork vs. Upstream Branch Topology
+- `main` (`origin/main`) strictly mirrors `upstream/main` fast-forward only (`git fetch upstream && git merge --ff-only upstream/main`).
+- `feat/macos-support` is the long-lived fork integration & QA branch holding Milestones 1–3 plus fork-local planning artifacts (`docs/superpowers/`).
+- Clean upstream submission branches are cut from `upstream/main`:
+  - `pr/1-core-db-config-foundation`
+  - `pr/2-platform-macos-backend`
+  - `pr/3-macos-cli-watcher-ui-docs`
+  Each PR branch strictly excludes `docs/superpowers/` and leaves `VERSION` untouched.
+
+#### 5.4.2 Fork QA Gates (Required Before Any Upstream PR)
+1. **Automated Fork CI Matrix:** Run GitHub Actions on `origin` across `ubuntu-24.04` (Python 3.9–3.12: `flake8`, `pytest`, `runui.py` smoke test, Docker image build check) and `macos-14` Apple Silicon (Python 3.9–3.12: `flake8`, `pytest`, `arm init`, `arm doctor --json`, `arm web` localhost smoke test).
+2. **Real-Hardware Optical Disc QA Matrix (macOS Apple Silicon + Intel):** End-to-end verification on physical discs: DVD (standard + Track-99), Blu-ray 1080p, UHD 4K Blu-ray, Audio CD (`libdiscid` + MusicBrainz + native `cd-paranoia` + `mutagen`), Data/ISO (`dd` and `hdiutil`), `arm watch` + `LaunchAgent` (TCC + `caffeinate` + duplicate-trigger lock), and localhost Flask UI (`arm web` on `127.0.0.1`).
+3. **Linux / Docker Regression Gate:** Build and smoke-test the existing Linux `Dockerfile` and `udev` wrapper compatibility against `upstream/main`.
+4. **Upstream PR Hygiene Gate (`Contribute.md` & `Contribute-Wiki.md`):** Automated script (`docs/superpowers/scripts/check_pr_hygiene.sh`, fork-local) verifying zero `docs/superpowers/` paths in the PR diff, `VERSION` unmodified, `flake8` clean, all new `arm_wiki/*.md` pages linked in `arm_wiki/_Sidebar.md`, `README.md` updated (for PR 3), and PR titles prefixed `[FEATURE]` / `[BUGFIX]`.
+
+#### 5.4.3 Long-Term Fork Sync & Stacked PR Progression
+1. Keep `feat/macos-support` synced with `upstream/main` via rebase/merge as upstream advances (resolving any Alembic head conflicts before cutting PR branches).
+2. Extract and submit PR 1 (`pr/1-core-db-config-foundation` → `upstream/main`).
+3. Once PR 1 merges, fast-forward `main` to `upstream/main`, rebase PR 2 onto `main`, run hygiene + CI gates, and submit PR 2.
+4. Once PR 2 merges, repeat for PR 3.
 
 ---
 
