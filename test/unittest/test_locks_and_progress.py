@@ -327,25 +327,40 @@ def test_handbrake_run_command_reports_progress(tmp_path, monkeypatch):
     from arm.ripper import handbrake
 
     hb_log = tmp_path / "hb.log"
-    hb_log.write_text("Encoding: task 1 of 1, 55.25 % (30.00 fps, avg 29.50 fps, ETA 00h01m12s)\n", encoding="utf-8")
+    hb_log.write_text("", encoding="utf-8")
+
+    poll_count = [0]
+
+    def _fake_poll():
+        poll_count[0] += 1
+        if poll_count[0] == 1:
+            with open(hb_log, "a", encoding="utf-8") as fh:
+                fh.write("Encoding: task 1 of 1, 55.25 % (30.00 fps, avg 29.50 fps, ETA 00h01m12s)\n")
+            return None
+        return 0
 
     fake_proc = MagicMock()
-    fake_proc.poll = MagicMock(side_effect=[None, 0])
+    fake_proc.poll = _fake_poll
     fake_proc.returncode = 0
-    fake_proc.stdout = io.StringIO("")
+    fake_proc.stdout = io.StringIO("line1\nline2\n")
     monkeypatch.setattr(handbrake.subprocess, "Popen", lambda *_a, **_kw: fake_proc)
     monkeypatch.setattr(handbrake.time, "sleep", lambda _s: None)
 
     events = []
     reporter = JobProgressReporter(job_id=None, min_interval_sec=0.0, callback=events.append)
-    handbrake.run_handbrake_command(
+    out = handbrake.run_handbrake_command(
         "HandBrakeCLI -i a -o b",
         progress_reporter=reporter,
         logfile=str(hb_log),
         current_track="1/1",
     )
 
+    assert out == "line1\nline2\n"
     assert events[0]["progress_percent"] == pytest.approx(0.0)
+    assert any(
+        e["progress_percent"] == pytest.approx(55.25) and e["eta"] == "00h01m12s"
+        for e in events
+    )
     assert events[-1]["progress_percent"] == pytest.approx(100.0)
     assert events[-1]["stage"] == "transcoding"
 

@@ -8,6 +8,7 @@ import logging
 import subprocess
 import re
 import shlex
+import threading
 import time
 import arm.config.config as cfg
 
@@ -43,6 +44,41 @@ def _tail_handbrake_progress(logfile, offset: int, progress_reporter, current_tr
     return new_offset
 
 
+def _drain_stream(stream, chunks: list[str]) -> None:
+    """Continuously drain a subprocess stdout/stderr pipe to prevent deadlock."""
+    if stream is None:
+        return
+    try:
+        for line in stream:
+            chunks.append(line)
+    finally:
+        if hasattr(stream, "close"):
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+def _run_with_progress(cmd, progress_reporter, logfile, current_track) -> str:
+    """Run HandBrake via Popen, draining stdout in a thread while tailing ``logfile``."""
+    progress_reporter.update(stage="transcoding", percent=0.0, current_track=current_track, force=True)
+    offset = os.path.getsize(logfile) if logfile and os.path.exists(logfile) else 0
+    proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    chunks: list[str] = []
+    reader = threading.Thread(target=_drain_stream, args=(proc.stdout, chunks), daemon=True)
+    reader.start()
+    while proc.poll() is None:
+        offset = _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
+        time.sleep(0.5)
+    reader.join(timeout=5.0)
+    hand_brake_output = "".join(chunks)
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output=hand_brake_output)
+    _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
+    progress_reporter.update(stage="transcoding", percent=100.0, current_track=current_track, force=True)
+    return hand_brake_output
+
+
 def run_handbrake_command(
     cmd,
     track=None,
@@ -72,17 +108,7 @@ def run_handbrake_command(
                 shell=True
             ).decode("utf-8")
         else:
-            progress_reporter.update(stage="transcoding", percent=0.0, current_track=current_track, force=True)
-            offset = os.path.getsize(logfile) if logfile and os.path.exists(logfile) else 0
-            proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            while proc.poll() is None:
-                offset = _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
-                time.sleep(0.5)
-            hand_brake_output = proc.stdout.read() if proc.stdout else ""
-            if proc.returncode != 0:
-                raise subprocess.CalledProcessError(proc.returncode, cmd, output=hand_brake_output)
-            _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
-            progress_reporter.update(stage="transcoding", percent=100.0, current_track=current_track, force=True)
+            hand_brake_output = _run_with_progress(cmd, progress_reporter, logfile, current_track)
         logging.debug(f"Handbrake exit code: {hand_brake_output}")
         if track:
             track.status = "success"
