@@ -353,3 +353,78 @@ def test_serverutil_and_sysinfo_render_tb_on_darwin(ui_client, monkeypatch, tmp_
         )
     assert "1.40 TB" in html
     assert "100.0 GB" in html
+
+
+def test_is_macos_cpu_temp_sensor_filters_die_sensors():
+    """_is_macos_cpu_temp_sensor matches CPU/SoC die sensors and excludes ambient/NAND/cal."""
+    from arm.core.utils import _is_macos_cpu_temp_sensor
+
+    assert _is_macos_cpu_temp_sensor("PMU tdie1") is True
+    assert _is_macos_cpu_temp_sensor("pACC MTR Temp Sensor1") is True
+    assert _is_macos_cpu_temp_sensor("eACC MTR Temp Sensor0") is True
+    assert _is_macos_cpu_temp_sensor("SOC MTR Temp Sensor0") is True
+    assert _is_macos_cpu_temp_sensor("PMU tcal") is False
+    assert _is_macos_cpu_temp_sensor("PMU tdev1") is False
+    assert _is_macos_cpu_temp_sensor("NAND CH0 temp") is False
+
+
+def test_serverutil_cpu_temp_and_util_on_darwin(ui_client, monkeypatch, tmp_path):
+    """ServerUtil reads macOS CPU temp via IOKit helper, samples CPU util, and renders in sysinfo."""
+    from flask import render_template
+    from arm.ui.settings import ServerUtil as su_mod
+
+    app, _db, _client = ui_client
+    monkeypatch.setattr(su_mod.sys, "platform", "darwin")
+
+    cpu_calls: list[float | None] = []
+    monkeypatch.setattr(
+        su_mod.psutil,
+        "cpu_percent",
+        lambda interval=None: cpu_calls.append(interval) or 14.2,
+    )
+    util = su_mod.ServerUtil.__new__(su_mod.ServerUtil)
+    util.get_cpu_util()
+    assert cpu_calls == [0.1]
+    assert util.cpu_util == 14.2
+
+    monkeypatch.setattr(su_mod, "get_macos_cpu_temp", lambda: 43.6)
+    util.get_cpu_temp()
+    assert util.cpu_temp == 43.6
+
+    with app.test_request_context("/"):
+        html_temp = render_template(
+            "settings/sysinfo.html",
+            server=SimpleNamespace(
+                name="mac", description="macOS", cpu="Apple M5 Max", mem_total=64,
+                storage_transcode_free=100, storage_completed_free=100,
+            ),
+            serverutil=SimpleNamespace(
+                cpu_temp=43.6, cpu_util=14.2, memory_free=32, memory_used=32, memory_percent=50,
+                storage_transcode_percent=50, storage_transcode_free=100,
+                storage_completed_percent=50, storage_completed_free=100,
+            ),
+            stats={"hw_support": {"intel": False, "nvidia": False, "amd": False, "videotoolbox": True}},
+            arm_path=str(tmp_path), media_path=str(tmp_path),
+        )
+    assert "43.6&#176;C" in html_temp
+
+    monkeypatch.setattr(su_mod, "get_macos_cpu_temp", lambda: None)
+    util.get_cpu_temp()
+    assert util.cpu_temp is None
+
+    with app.test_request_context("/"):
+        html_none = render_template(
+            "settings/sysinfo.html",
+            server=SimpleNamespace(
+                name="mac", description="macOS", cpu="Apple Intel", mem_total=16,
+                storage_transcode_free=100, storage_completed_free=100,
+            ),
+            serverutil=SimpleNamespace(
+                cpu_temp=None, cpu_util=14.2, memory_free=8, memory_used=8, memory_percent=50,
+                storage_transcode_percent=50, storage_transcode_free=100,
+                storage_completed_percent=50, storage_completed_free=100,
+            ),
+            stats={"hw_support": {"intel": False, "nvidia": False, "amd": False, "videotoolbox": True}},
+            arm_path=str(tmp_path), media_path=str(tmp_path),
+        )
+    assert "Temp: not reported" in html_none

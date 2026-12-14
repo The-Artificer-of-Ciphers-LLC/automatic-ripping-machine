@@ -6,12 +6,13 @@ import sys
 
 
 def test_server_util_cpu_temp_missing_sensors(monkeypatch):
-    from arm.ui.settings.ServerUtil import ServerUtil
+    from arm.ui.settings import ServerUtil as su_mod
 
+    monkeypatch.setattr(su_mod.sys, "platform", "linux")
     monkeypatch.delattr("psutil.sensors_temperatures", raising=False)
-    su = ServerUtil.__new__(ServerUtil)
+    su = su_mod.ServerUtil.__new__(su_mod.ServerUtil)
     su.get_cpu_temp()  # must not raise AttributeError
-    assert su.cpu_temp == 0
+    assert su.cpu_temp is None
 
 
 def test_create_app_registers_blueprints_without_import_side_effects(tmp_path, monkeypatch):

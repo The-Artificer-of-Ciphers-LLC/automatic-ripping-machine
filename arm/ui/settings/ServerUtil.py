@@ -8,14 +8,14 @@ import sys
 import psutil
 
 import arm.config.config as cfg
-from arm.core.utils import get_volume_space
+from arm.core.utils import get_macos_cpu_temp, get_volume_space
 from arm.ui import app
 from flask import flash
 
 
 class ServerUtil():
     cpu_util = 0.0
-    cpu_temp = 0.0
+    cpu_temp = None
     memory_free = 0.0
     memory_used = 0.0
     memory_percent = 0.0
@@ -39,14 +39,18 @@ class ServerUtil():
 
     def get_cpu_util(self):
         try:
-            self.cpu_util = psutil.cpu_percent()
+            self.cpu_util = psutil.cpu_percent(interval=0.1)
         except EnvironmentError:
             self.cpu_util = 0
         app.logger.debug(f"Server CPU Util: {self.cpu_util}")
 
     def get_cpu_temp(self):
+        if sys.platform == "darwin":
+            self.cpu_temp = get_macos_cpu_temp()
+            app.logger.debug(f"Server CPU Temp:  {self.cpu_temp}")
+            return
         if not hasattr(psutil, "sensors_temperatures"):
-            self.cpu_temp = 0
+            self.cpu_temp = None
             app.logger.debug(f"Server CPU Temp:  {self.cpu_temp}")
             return
         try:
