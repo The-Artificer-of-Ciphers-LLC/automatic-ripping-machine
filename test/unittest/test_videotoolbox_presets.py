@@ -135,3 +135,66 @@ def test_sleep_check_process_matches_lowercase_ffmpeg(monkeypatch):
 
     assert utils.sleep_check_process("FFMPEG", 1, sleep=(1, 2, 1)) is True
     assert calls[0] == 2
+
+
+def test_handbrake_mkv_and_main_feature_select_uhd_preset_via_ffprobe(tmp_path, monkeypatch):
+    from arm.ripper import handbrake
+
+    src_dir = tmp_path / "raw"
+    src_dir.mkdir()
+    (src_dir / "title_t00.mkv").write_bytes(b"")
+    out_dir = tmp_path / "transcode"
+    out_dir.mkdir()
+    log_file = tmp_path / "hb.log"
+
+    monkeypatch.setitem(cfg.arm_config, "HB_PRESET_UHD", "H.265 VideoToolbox 2160p")
+    monkeypatch.setitem(cfg.arm_config, "DEST_EXT", "mkv")
+    monkeypatch.setattr(handbrake, "handbrake_sleep_check", lambda job: None)
+    monkeypatch.setattr(handbrake.db.session, "commit", lambda: None)
+    monkeypatch.setattr(handbrake.subprocess, "check_output", lambda *a, **kw: b"2160\n")
+
+    recorded_cmds = []
+    monkeypatch.setattr(
+        handbrake,
+        "build_handbrake_command",
+        lambda src, dst, preset, args, log, **kw: recorded_cmds.append(preset) or ["HandBrakeCLI"],
+    )
+    monkeypatch.setattr(handbrake, "run_handbrake_command", lambda *a, **kw: None)
+
+    fake_track = SimpleNamespace(
+        filename="title_t00.mkv",
+        orig_filename="",
+        ripped=False,
+        error="",
+        main_feature=True,
+    )
+
+    class FakeTracks:
+        def filter_by(self, **kw):
+            return self
+
+        def first(self):
+            return fake_track
+
+        def __iter__(self):
+            return iter([fake_track])
+
+    job = SimpleNamespace(
+        job_id=99,
+        disctype="bluray",
+        title="UHD_MOVIE",
+        tracks=FakeTracks(),
+        pretty_table=lambda: "",
+        config=SimpleNamespace(
+            HB_ARGS_BD="--subtitle scan",
+            HB_PRESET_BD="HQ 1080p30 Surround",
+            HB_ARGS_DVD="",
+            HB_PRESET_DVD="HQ 720p30 Surround",
+        ),
+    )
+
+    handbrake.handbrake_mkv(str(src_dir), str(out_dir), str(log_file), job)
+    monkeypatch.setattr(handbrake, "get_track_info", lambda src, j: None)
+    handbrake.handbrake_main_feature(str(src_dir), str(out_dir), str(log_file), job)
+
+    assert recorded_cmds == ["H.265 VideoToolbox 2160p", "H.265 VideoToolbox 2160p"]

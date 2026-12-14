@@ -379,3 +379,36 @@ def test_ripper_main_run_exits_quietly_on_drive_locked(tmp_path, monkeypatch):
     ripper_main.run()
     main_mock.assert_not_called()
     notify_mock.assert_not_called()
+
+
+def test_drive_lock_canonicalizes_disk_and_rdisk(tmp_path):
+    from arm.core.locks import DriveLockedError, acquire_drive_lock
+
+    with acquire_drive_lock("/dev/disk2", tmp_path):
+        with pytest.raises(DriveLockedError):
+            with acquire_drive_lock("/dev/rdisk2", tmp_path):
+                pass
+    assert (tmp_path / "dev_disk2.lock").exists()
+
+
+def test_ripper_main_run_enters_inhibit_sleep(tmp_path, monkeypatch):
+    import contextlib
+    from arm.ripper import main as ripper_main
+
+    events = []
+
+    @contextlib.contextmanager
+    def fake_inhibit(reason):
+        events.append(("enter", reason))
+        try:
+            yield
+        finally:
+            events.append(("exit", reason))
+
+    monkeypatch.setattr(ripper_main.cfg, "get_config", lambda: {"DBFILE": str(tmp_path / "arm.db")})
+    monkeypatch.setattr(ripper_main, "get_platform", lambda: SimpleNamespace(inhibit_sleep=fake_inhibit))
+    monkeypatch.setattr(ripper_main, "setup", lambda: events.append("setup"))
+    monkeypatch.setattr(ripper_main, "main", lambda: events.append("main"))
+
+    ripper_main.run()
+    assert events == [("enter", "ARM rip"), "setup", "main", ("exit", "ARM rip")]

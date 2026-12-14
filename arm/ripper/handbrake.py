@@ -10,6 +10,7 @@ import re
 import shlex
 import threading
 import time
+from pathlib import Path
 import arm.config.config as cfg
 
 from arm.core.progress import JobProgressReporter
@@ -203,7 +204,8 @@ def handbrake_main_feature(srcpath, basepath, logfile, job):
     track.filename = track.orig_filename = filename
     db.session.commit()
 
-    hb_args, hb_preset = correct_hb_settings(job)
+    is_uhd = _is_uhd_job(job) or (getattr(job, "disctype", None) == "bluray" and _detect_uhd_from_source(srcpath))
+    hb_args, hb_preset = correct_hb_settings(job, is_uhd=is_uhd)
     cmd = build_handbrake_command(srcpath, filepathname, hb_preset, hb_args, logfile, main_feature=True)
 
     reporter = JobProgressReporter(getattr(job, "job_id", None))
@@ -234,7 +236,8 @@ def handbrake_all(srcpath, basepath, logfile, job):
     handbrake_sleep_check(job)
     logging.info("Starting BluRay/DVD transcoding - All titles")
 
-    hb_args, hb_preset = correct_hb_settings(job)
+    is_uhd = _is_uhd_job(job) or (getattr(job, "disctype", None) == "bluray" and _detect_uhd_from_source(srcpath))
+    hb_args, hb_preset = correct_hb_settings(job, is_uhd=is_uhd)
     get_track_info(srcpath, job)
     reporter = JobProgressReporter(getattr(job, "job_id", None))
 
@@ -287,6 +290,58 @@ def handbrake_all(srcpath, basepath, logfile, job):
 
     logging.info(PROCESS_COMPLETE)
     logging.debug(f"\n\r{job.pretty_table()}")
+
+
+_VIDEO_EXTENSIONS = {".mkv", ".mp4", ".m2ts", ".ts", ".vob", ".mpg", ".mpeg", ".avi"}
+
+
+def _first_video_file(srcpath: str) -> Path | None:
+    """Return the first video file in ``srcpath`` (or ``srcpath`` itself if a file)."""
+    path = Path(srcpath)
+    if path.is_file():
+        return path
+    if not path.is_dir():
+        return None
+    bdmv_stream = path / "BDMV" / "STREAM"
+    search_dir = bdmv_stream if bdmv_stream.is_dir() else path
+    for entry in sorted(search_dir.iterdir()):
+        if entry.is_file() and entry.suffix.lower() in _VIDEO_EXTENSIONS:
+            return entry
+    return None
+
+
+def _detect_uhd_from_source(srcpath: str, ffprobe_cli: str = "ffprobe") -> bool:
+    """Probe the first video stream in ``srcpath`` with ffprobe; return True if height >= 2160."""
+    if not srcpath:
+        return False
+    target = _first_video_file(srcpath)
+    if target is None:
+        return False
+    try:
+        raw = subprocess.check_output(
+            [
+                ffprobe_cli,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=height",
+                "-of",
+                "csv=p=0",
+                str(target),
+            ],
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    for line in text.splitlines():
+        cleaned = line.strip().rstrip(",")
+        if cleaned.isdigit():
+            return int(cleaned) >= 2160
+    return False
 
 
 def _is_uhd_job(job, is_uhd: bool = False) -> bool:
@@ -343,7 +398,8 @@ def handbrake_mkv(srcpath, basepath, logfile, job):
     # Added to limit number of transcodes
     handbrake_sleep_check(job)
     logging.info("Starting Handbrake for MKV files.")
-    hb_args, hb_preset = correct_hb_settings(job)
+    is_uhd = _is_uhd_job(job) or (getattr(job, "disctype", None) == "bluray" and _detect_uhd_from_source(srcpath))
+    hb_args, hb_preset = correct_hb_settings(job, is_uhd=is_uhd)
 
     reporter = JobProgressReporter(getattr(job, "job_id", None))
     mkv_files = os.listdir(srcpath)

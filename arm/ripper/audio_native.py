@@ -77,10 +77,14 @@ def _extract_metadata(job: Any) -> tuple[str, str, str, dict[int, str]]:
         or ""
     ).strip()
 
-    if not artist and not album and raw_title:
+    if raw_title and (not artist or not album):
         if " - " in raw_title:
-            artist, album = (part.strip() for part in raw_title.split(" - ", 1))
-        else:
+            parsed_artist, parsed_album = (part.strip() for part in raw_title.split(" - ", 1))
+            if not artist:
+                artist = parsed_artist
+            if not album:
+                album = parsed_album
+        elif not album:
             album = raw_title
 
     year = (
@@ -99,7 +103,7 @@ def _extract_metadata(job: Any) -> tuple[str, str, str, dict[int, str]]:
                 num = int(getattr(track, "track_number", 0))
             except (TypeError, ValueError):
                 continue
-            title = (getattr(track, "basename", None) or "").strip()
+            title = (getattr(track, "filename", None) or getattr(track, "basename", None) or "").strip()
             if num > 0 and title:
                 track_titles[num] = title
 

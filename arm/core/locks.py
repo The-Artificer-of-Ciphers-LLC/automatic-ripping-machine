@@ -13,6 +13,7 @@ from typing import Iterator, Optional
 from arm.config.config import default_config_paths
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_RDISK_RE = re.compile(r"^(/dev/)r(disk\d+(?:s\d+)?)$")
 
 
 class DriveLockedError(RuntimeError):
@@ -21,7 +22,8 @@ class DriveLockedError(RuntimeError):
 
 def _drive_slug(devpath: str) -> str:
     """Convert a device path such as ``/dev/disk2`` into a safe lock filename stem."""
-    slug = _SLUG_RE.sub("_", (devpath or "").strip()).strip("_")
+    canonical = _RDISK_RE.sub(r"\1\2", (devpath or "").strip())
+    slug = _SLUG_RE.sub("_", canonical).strip("_")
     return slug or "drive"
 
 

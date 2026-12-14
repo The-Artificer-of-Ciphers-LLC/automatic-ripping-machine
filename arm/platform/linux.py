@@ -99,6 +99,7 @@ class LinuxPlatform:
                         firmware=props.get("ID_REVISION") or "",
                         location=props.get("ID_PATH") or "",
                         mdisc=False,
+                        serial_id=props.get("ID_SERIAL") or "",
                     )
                 )
             except Exception as err:

@@ -420,3 +420,17 @@ def test_tag_audio_file_mp4_formats(tmp_path, monkeypatch, audio_format, cover_a
         assert mp4_obj["covr"][0].imageformat == MP4Cover.FORMAT_JPEG
     else:
         assert "covr" not in mp4_obj
+
+
+def test_extract_metadata_prefers_track_filename_and_preserves_title():
+    from arm.ripper.audio_native import _extract_metadata
+
+    job = SimpleNamespace(
+        title="Artist Album",
+        tracks=[SimpleNamespace(track_number="1", filename="My Song", basename="My Album")],
+    )
+    artist, album, year, track_titles = _extract_metadata(job)
+    assert artist == ""
+    assert album == "Artist Album"
+    assert year == ""
+    assert track_titles == {1: "My Song"}

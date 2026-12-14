@@ -36,6 +36,7 @@ class OpticalDriveInfo:
     firmware: str = ""
     location: str = ""
     mdisc: bool = False
+    serial_id: str = ""
 
 
 @dataclass

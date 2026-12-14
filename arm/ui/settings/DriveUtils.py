@@ -84,8 +84,8 @@ class DriveInformation:
         return str(value).strip()
 
     def __post_init__(self):
-        self.maker = self._decode(self.maker)
-        self.model = self._decode(self.model)
+        self.maker = "" if self.maker is None else str(self.maker)
+        self.model = "" if self.model is None else str(self.model)
 
 
 DRIVE_INFORMATION_EXTENDED = (
@@ -174,7 +174,7 @@ class DriveInformationMedium(DriveInformationExtended, metaclass=MaskSerialMeta)
 def drives_search():
     """Search the system for optical drives and yield DriveInformationMedium objects."""
     for info in get_platform().list_optical_drives():
-        serial_id = f"{info.maker}_{info.model}_{info.serial}".strip("_") or info.devpath
+        serial_id = info.serial_id or f"{info.maker}_{info.model}_{info.serial}".strip("_") or info.devpath
         yield DriveInformationMedium(
             mount=info.devpath,
             maker=info.maker,

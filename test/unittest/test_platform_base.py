@@ -97,6 +97,7 @@ def test_platform_dataclasses_fields_and_defaults():
         "firmware",
         "location",
         "mdisc",
+        "serial_id",
     ]
     drive = OpticalDriveInfo(devpath="/dev/disk2", raw_devpath="/dev/rdisk2")
     assert drive.devpath == "/dev/disk2"

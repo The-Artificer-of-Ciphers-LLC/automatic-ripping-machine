@@ -180,7 +180,9 @@ def setup():
 
     # Get arguments from arg parser
     args = entry()
-    devpath = f"/dev/{args.devpath}"
+    raw_devpath = args.devpath.strip()
+    devpath = raw_devpath if raw_devpath.startswith("/dev/") else f"/dev/{raw_devpath}"
+    devpath = re.sub(r"^(/dev/)r(disk\d+(?:s\d+)?)$", r"\1\2", devpath)
     if _drive_lock_stack is not None:
         _drive_lock_stack.enter_context(acquire_drive_lock(devpath))
     # Setup base logger - will log to <log directory>/arm.log, syslog & stdout
@@ -260,6 +262,7 @@ def run():
     arm_db.init_db(f"sqlite:///{cfg.get_config()['DBFILE']}")
     with ExitStack() as lock_stack:
         _drive_lock_stack = lock_stack
+        lock_stack.enter_context(get_platform().inhibit_sleep("ARM rip"))
         try:
             setup()
             main()

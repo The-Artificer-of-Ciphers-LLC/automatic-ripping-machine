@@ -353,3 +353,52 @@ def test_macos_stubs_behave_safely():
     stop = threading.Event()
     stop.set()
     assert list(platform.watch_drives(stop)) == []
+
+
+def test_macos_probe_disc_and_ensure_mounted_check_child_slices(monkeypatch, tmp_path):
+    from arm.platform.macos import MacOSPlatform
+
+    slice_mount = tmp_path / "HYBRID_CD"
+    slice_mount.mkdir()
+    whole_info = plistlib.dumps({"OpticalMediaType": "CD-ROM"})
+    list_plist = plistlib.dumps(
+        {
+            "AllDisks": ["disk2", "disk2s1"],
+            "AllDisksAndPartitions": [
+                {
+                    "DeviceIdentifier": "disk2",
+                    "Partitions": [{"DeviceIdentifier": "disk2s1"}],
+                }
+            ],
+        }
+    )
+    slice_info = plistlib.dumps(
+        {
+            "VolumeName": "Audio CD",
+            "FilesystemType": "cddafs",
+            "MountPoint": str(slice_mount),
+        }
+    )
+
+    def fake_run(cmd, **kw):
+        if cmd == ["diskutil", "info", "-plist", "/dev/disk2"]:
+            return type("R", (), {"returncode": 0, "stdout": whole_info})()
+        if cmd == ["diskutil", "list", "-plist", "/dev/disk2"]:
+            return type("R", (), {"returncode": 0, "stdout": list_plist})()
+        if cmd == ["diskutil", "info", "-plist", "/dev/disk2s1"]:
+            return type("R", (), {"returncode": 0, "stdout": slice_info})()
+        if cmd == ["diskutil", "mountDisk", "/dev/disk2"]:
+            return type("R", (), {"returncode": 0, "stdout": b""})()
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    platform = MacOSPlatform()
+
+    disc = platform.probe_disc("/dev/disk2")
+    assert disc.disctype == "music"
+    assert disc.fs_type == "cddafs"
+    assert disc.label == "Audio CD"
+    assert disc.mountpoint == str(slice_mount)
+
+    mounted = platform.ensure_mounted("/dev/disk2")
+    assert mounted == slice_mount

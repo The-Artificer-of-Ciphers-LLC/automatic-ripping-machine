@@ -171,3 +171,83 @@ def test_makemkv_run_uses_platform_binary(monkeypatch):
     msgs = list(makemkv.run(["info", "disc:0"], makemkv.OutputType.MSG))
     assert len(msgs) == 1
     assert recorded_cmds[0][0] == str(fake_bin)
+
+
+def test_makemkv_matches_rdisk_drv_to_disk_job_and_falls_back(tmp_path, monkeypatch):
+    import arm.db as arm_db
+    from arm.models.system_drives import SystemDrives
+    from arm.ripper import makemkv
+
+    db_path = tmp_path / "arm.db"
+    engine = arm_db.init_db(f"sqlite:///{db_path}")
+    arm_db.Base.metadata.create_all(engine)
+    session = arm_db.get_session()
+
+    drive = SystemDrives()
+    drive.mount = "/dev/disk2"
+    drive.mdisc = None
+    drive.stale = False
+    session.add(drive)
+    session.commit()
+
+    class FakeJob:
+        job_id = 1
+        devpath = "/dev/disk2"
+        disctype = "bluray"
+        title = "TEST_BD"
+        drive = None
+        config = SimpleNamespace(
+            RIPMETHOD="mkv",
+            RAW_PATH=str(tmp_path / "raw"),
+            MINLENGTH=120,
+            MAXLENGTH=99999,
+            MKV_ARGS="",
+        )
+
+        def eject(self):
+            return None
+
+    fake_job = FakeJob()
+
+    def fake_refresh(obj):
+        obj.drive = session.query(SystemDrives).filter_by(mount="/dev/disk2").one()
+
+    monkeypatch.setattr(makemkv.db.session, "refresh", fake_refresh)
+    monkeypatch.setattr(makemkv, "prep_mkv", lambda: None)
+    monkeypatch.setattr(makemkv, "setup_rawpath", lambda j, p: str(tmp_path / "raw"))
+    monkeypatch.setattr(
+        makemkv,
+        "get_drives",
+        lambda j: [SimpleNamespace(attached=True, index=0, mount="/dev/rdisk2")],
+    )
+
+    seen_mkv_calls = []
+
+    def fake_makemkv_mkv(j, rawpath):
+        seen_mkv_calls.append((j.drive.mdisc, rawpath))
+
+    monkeypatch.setattr(makemkv, "makemkv_mkv", fake_makemkv_mkv)
+    makemkv.makemkv(fake_job)
+    assert fake_job.drive.mdisc == 0
+    assert seen_mkv_calls == [(0, str(tmp_path / "raw"))]
+
+
+def test_makemkv_mkv_resolves_mdisc_fallback_when_drive_none(tmp_path, monkeypatch):
+    from arm.ripper import makemkv
+
+    fake_platform = SimpleNamespace(resolve_makemkv_disc_arg=lambda dev: "disc:1")
+    monkeypatch.setattr(makemkv, "get_platform", lambda: fake_platform)
+    monkeypatch.setattr(makemkv.utils, "get_drive_mode", lambda dev: "auto")
+
+    seen_indices = []
+    monkeypatch.setattr(makemkv, "get_track_info", lambda idx, j: seen_indices.append(idx))
+    monkeypatch.setattr(makemkv, "process_single_tracks", lambda j, r, m: None)
+
+    job = SimpleNamespace(
+        job_id=2,
+        devpath="/dev/disk2",
+        drive=None,
+        config=SimpleNamespace(MAINFEATURE=False, MAXLENGTH=90000),
+    )
+    makemkv.makemkv_mkv(job, str(tmp_path))
+    assert seen_indices == [1]

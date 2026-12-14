@@ -321,3 +321,36 @@ def test_wired_callers_use_get_platform(monkeypatch, tmp_path):
                 root.removeHandler(h)
                 h.close()
             root.setLevel(level)
+
+
+def test_linux_serial_id_and_no_double_unicode_escape(monkeypatch):
+    from arm.platform import linux as linux_mod
+    from arm.platform.linux import LinuxPlatform
+    from arm.ui.settings import DriveUtils
+
+    sr0 = MagicMock()
+    sr0.device_node = "/dev/sr0"
+    sr0.properties = {
+        "ID_TYPE": "cd",
+        "ID_CDROM": "1",
+        "ID_VENDOR_ENC": "AC\\\\ME",
+        "ID_MODEL_ENC": "Drive\\\\01",
+        "ID_SERIAL_SHORT": "XYZ",
+        "ID_SERIAL": "AC_ME_Drive_01_XYZ",
+    }
+    fake_ctx = MagicMock()
+    fake_ctx.list_devices.return_value = [sr0]
+    monkeypatch.setattr(linux_mod, "pyudev", types.SimpleNamespace(Context=lambda: fake_ctx))
+
+    drives = LinuxPlatform().list_optical_drives()
+    assert len(drives) == 1
+    assert drives[0].serial_id == "AC_ME_Drive_01_XYZ"
+    assert drives[0].maker == "AC\\ME"
+    assert drives[0].model == "Drive\\01"
+
+    monkeypatch.setattr(DriveUtils, "get_platform", lambda: LinuxPlatform())
+    found = list(DriveUtils.drives_search())
+    assert len(found) == 1
+    assert found[0].serial_id == "AC_ME_Drive_01_XYZ"
+    assert found[0].maker == "AC\\ME"
+    assert found[0].model == "Drive\\01"

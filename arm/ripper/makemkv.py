@@ -13,6 +13,7 @@ import enum
 import itertools
 import logging
 import os
+import re
 import shlex
 import subprocess
 from time import sleep, time
@@ -661,6 +662,25 @@ def makemkv_backup(job, rawpath):
     collections.deque(run(cmd, OutputType.MSG, progress_reporter=reporter, stage="ripping"), maxlen=0)
 
 
+def _normalize_mount_path(path):
+    """Canonicalize device paths so /dev/rdiskN and /dev/diskN match."""
+    if not path:
+        return ""
+    return re.sub(r"^(/dev/)r(disk\d+(?:s\d+)?)$", r"\1\2", str(path).strip())
+
+
+def _resolve_mdisc_fallback(job):
+    """Resolve MakeMKV disc index from job.drive or platform resolve_makemkv_disc_arg."""
+    if job.drive is not None and job.drive.mdisc is not None:
+        return job.drive.mdisc
+    disc_arg = get_platform().resolve_makemkv_disc_arg(job.devpath)
+    if isinstance(disc_arg, str) and disc_arg.startswith("disc:"):
+        idx_str = disc_arg.split(":", 1)[1].strip()
+        if idx_str.isdigit():
+            return int(idx_str)
+    return None
+
+
 def makemkv_mkv(job, rawpath):
     """
     Rip Blu-ray without enhanced protection or dvd disc
@@ -673,7 +693,10 @@ def makemkv_mkv(job, rawpath):
     mode = utils.get_drive_mode(job.devpath)
     logging.info(f"Job running in {mode} mode")
     # Get track info form mkv rip
-    get_track_info(job.drive.mdisc, job)
+    mdisc = _resolve_mdisc_fallback(job)
+    if mdisc is None:
+        raise ValueError(f"No MakeMKV disc index found for device {job.devpath}")
+    get_track_info(mdisc, job)
     # route to ripping functions.
     if job.config.MAINFEATURE:
         # Filesize first: extras can have more chapters than the film (#1832)
@@ -735,32 +758,48 @@ def makemkv(job):
     logging.info(f"Starting MakeMKV rip. Method is {job.config.RIPMETHOD}")
     # get MakeMKV disc number
     # Fix: Check if job.drive is None before accessing job.drive.mdisc
+    disc_index = None
     if job.drive is None or job.drive.mdisc is None:
         logging.debug("Storing new MakeMKV disc numbers to database.")
-        disc_index = None
+        norm_job_dev = _normalize_mount_path(job.devpath)
         with db.session.no_autoflush:
             for drive in get_drives(job):
-                for db_drive in SystemDrives.query.filter_by(mount=drive.mount).all():
-                    db_drive.mdisc = drive.index
-                    db.session.add(db_drive)
-                    # Track disc index for current job's device
-                    if drive.mount == job.devpath:
-                        disc_index = drive.index
+                norm_drive_mount = _normalize_mount_path(drive.mount)
+                mount_candidates = {m for m in (drive.mount, norm_drive_mount) if m}
+                if not mount_candidates:
+                    continue
+                for candidate in mount_candidates:
+                    for db_drive in SystemDrives.query.filter_by(mount=candidate).all():
+                        db_drive.mdisc = drive.index
+                        db.session.add(db_drive)
+                        # Track disc index for current job's device
+                        if norm_drive_mount and norm_drive_mount == norm_job_dev:
+                            disc_index = drive.index
         db.session.commit()
         # Refresh job to get updated drive relationship
         db.session.refresh(job)
-        # If job.drive is still None after refresh, log warning with available info
-        if job.drive is None:
-            # Everything below reads job.drive.mdisc, so stop with a clear error
-            # instead of an AttributeError on None.
-            if disc_index is not None:
-                message = (f"Drive {job.devpath} (MakeMKV disc index {disc_index}) "
-                           f"is not linked to job {job.job_id}")
-            else:
-                message = f"No drive found for device {job.devpath}"
-            logging.error(message)
-            raise ValueError(message)
-    logging.info(f"MakeMKV disc number: {job.drive.mdisc:d}")
+
+    if job.drive is None:
+        if disc_index is not None:
+            message = (f"Drive {job.devpath} (MakeMKV disc index {disc_index}) "
+                       f"is not linked to job {job.job_id}")
+        else:
+            message = f"No drive found for device {job.devpath}"
+        logging.error(message)
+        raise ValueError(message)
+
+    mdisc = job.drive.mdisc
+    if mdisc is None:
+        mdisc = disc_index if disc_index is not None else _resolve_mdisc_fallback(job)
+        if mdisc is not None:
+            job.drive.mdisc = mdisc
+            db.session.commit()
+
+    if mdisc is None:
+        message = f"No MakeMKV disc index found for device {job.devpath}"
+        logging.error(message)
+        raise ValueError(message)
+    logging.info(f"MakeMKV disc number: {mdisc:d}")
     # get filesystem in order
     rawpath = setup_rawpath(job, os.path.join(str(job.config.RAW_PATH), str(job.title)))
     logging.info(f"Processing files to: {rawpath}")

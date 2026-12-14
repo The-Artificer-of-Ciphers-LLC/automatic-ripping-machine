@@ -60,6 +60,34 @@ def _diskutil_info(target: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _diskutil_list_slices(block_dev: str) -> list[str]:
+    """Return child partition/slice device nodes (e.g. ``/dev/disk2s1``) for ``block_dev``."""
+    data = _run_plist(["diskutil", "list", "-plist", block_dev])
+    if not isinstance(data, dict):
+        return []
+    whole_ident = block_dev.rsplit("/", 1)[-1]
+    seen: set[str] = set()
+    slices: list[str] = []
+
+    def _add(ident: Any) -> None:
+        if isinstance(ident, str) and ident and ident != whole_ident and ident not in seen:
+            seen.add(ident)
+            slices.append(f"/dev/{ident}")
+
+    for disk_entry in data.get("AllDisksAndPartitions") or ():
+        if not isinstance(disk_entry, dict):
+            continue
+        for key in ("Partitions", "APFSVolumes"):
+            for part in disk_entry.get(key) or ():
+                if isinstance(part, dict):
+                    _add(part.get("DeviceIdentifier"))
+
+    for ident in data.get("AllDisks") or ():
+        _add(ident)
+
+    return slices
+
+
 def normalize_device_path(devpath: str) -> tuple[str, str]:
     """Normalize a macOS disk identifier, device node, or /Volumes path.
 
@@ -193,6 +221,26 @@ def _probe_encoder_output(cmd: list[str]) -> str:
     return str(raw)
 
 
+def _populate_disc_from_slices(block_dev: str, disc: DiscInfo) -> None:
+    """Fill missing DiscInfo fields from child partition/slice nodes."""
+    mount_str = disc.mountpoint or ""
+    for slice_dev in _diskutil_list_slices(block_dev):
+        slice_info = _diskutil_info(slice_dev)
+        if not slice_info:
+            continue
+        if not mount_str and slice_info.get("MountPoint"):
+            mount_str = str(slice_info["MountPoint"])
+        if not disc.fs_type and slice_info.get("FilesystemType"):
+            disc.fs_type = str(slice_info["FilesystemType"])
+        if not disc.label and slice_info.get("VolumeName"):
+            disc.label = str(slice_info["VolumeName"])
+        if not disc.media_type and slice_info.get("OpticalMediaType"):
+            disc.media_type = str(slice_info["OpticalMediaType"])
+        if mount_str and disc.fs_type:
+            break
+    disc.mountpoint = mount_str or None
+
+
 class MacOSPlatform:
     """macOS implementation of PlatformBackend."""
 
@@ -284,6 +332,9 @@ class MacOSPlatform:
         mount_str = str(info.get("MountPoint") or "")
         disc.mountpoint = mount_str or None
 
+        if not disc.mountpoint or not disc.fs_type:
+            _populate_disc_from_slices(block_dev, disc)
+
         if disc.fs_type.lower() == "cddafs":
             disc.disctype = "music"
         elif disc.mountpoint:
@@ -305,7 +356,21 @@ class MacOSPlatform:
         subprocess.run(["diskutil", "mountDisk", block_dev], capture_output=True, check=False)
         info = _diskutil_info(block_dev)
         mount = info.get("MountPoint")
-        return Path(mount) if isinstance(mount, str) and mount else None
+        if isinstance(mount, str) and mount:
+            return Path(mount)
+
+        for slice_dev in _diskutil_list_slices(block_dev):
+            slice_info = _diskutil_info(slice_dev)
+            slice_mount = slice_info.get("MountPoint")
+            if isinstance(slice_mount, str) and slice_mount:
+                return Path(slice_mount)
+            subprocess.run(["diskutil", "mount", slice_dev], capture_output=True, check=False)
+            slice_info = _diskutil_info(slice_dev)
+            slice_mount = slice_info.get("MountPoint")
+            if isinstance(slice_mount, str) and slice_mount:
+                return Path(slice_mount)
+
+        return None
 
     def unmount_for_raw_access(self, devpath: str, force: bool = False) -> None:
         """Unmount filesystem without ejecting so raw device access succeeds."""
