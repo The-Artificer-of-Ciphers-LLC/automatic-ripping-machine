@@ -1,0 +1,37 @@
+# macOS Real-Hardware Optical Disc QA Checklist
+
+Use this fork-local checklist to verify end-to-end behavior on physical macOS hardware (Apple Silicon `arm64` and Intel `x86_64`) before cutting upstream PR branches (`pr/1-*`, `pr/2-*`, `pr/3-*`).
+
+## Environment & Prerequisites
+
+- [ ] Install Homebrew dependencies: `brew bundle` (from repo `Brewfile`)
+- [ ] Install editable package: `pip install -e ".[macos,web,dev]"`
+- [ ] Run `arm init` and confirm config/DB/logs created under `~/Library/Application Support/ARM/` and `~/Library/Logs/ARM/`
+- [ ] Run `arm doctor --json` and verify:
+  - [ ] `arm64` native slices for `HandBrakeCLI`, `ffmpeg`, `makemkvcon` (no Rosetta 2 warnings on Apple Silicon)
+  - [ ] `videotoolbox` encoders detected (`vt_h264`, `vt_h265`, `vt_h265_10bit`)
+  - [ ] `libdvdcss` and `libdiscid` found
+  - [ ] `cd-paranoia`, `flac`, `lsdvd`, `drutil`, `diskutil` found
+  - [ ] `tcc_volumes` passes (Removable Volumes / Full Disk Access)
+  - [ ] `digihub` auto-open actions disabled (Music / DVD Player set to Ignore)
+
+## Optical Media Matrix
+
+| Scenario | Apple Silicon (`arm64`) | Intel (`x86_64`) | Notes / Verification |
+|---|---|---|---|
+| **DVD (Standard)** | [ ] Pass | [ ] Pass | `VIDEO_TS` detection, `pydvdid` CRC64 + OMDb/TMDb, MakeMKV/HandBrake VideoToolbox transcode, file move, auto-eject |
+| **DVD (Track-99 DRM)** | [ ] Pass | [ ] Pass | `PREVENT_99: true` rejects cleanly; `PREVENT_99: false` falls back to MakeMKV |
+| **Blu-ray (1080p)** | [ ] Pass | [ ] Pass | `BDMV/META/DL/bdmt_eng.xml` parsing, `MakeMKV.app` `disc:<idx>`, `HB_PRESET_BD` VideoToolbox transcode |
+| **UHD 4K Blu-ray** | [ ] Pass | [ ] Pass | LibreDrive `MakeMKV.app` rip, `ffprobe` >= 2160p triggers `HB_PRESET_UHD` |
+| **Audio CD (Native)** | [ ] Pass | [ ] Pass | `diskutil unmountDisk force`, `libdiscid` + MusicBrainz, `cd-paranoia -B`, `flac` + `mutagen` tags + Cover Art |
+| **Audio CD (No Match)** | [ ] Pass | [ ] Pass | Missing MusicBrainz match falls back to `Unknown Artist/Unknown Album` without error |
+| **Data / ISO (`dd`)** | [ ] Pass | [ ] Pass | `diskutil unmountDisk`, raw `/dev/rdiskN`, BSD `dd bs=2048` produces valid `.iso` |
+| **Data / ISO (`hdiutil`)** | [ ] Pass | [ ] Pass | `DATA_RIP_METHOD: hdiutil` produces valid `.iso` via `hdiutil makehybrid` |
+
+## Watcher, Service & Localhost UI
+
+- [ ] `arm rip` foreground Rich progress bar updates smoothly; `Ctrl+C` (`SIGINT`) marks job `fail`, releases `flock`, and respects `AUTO_EJECT` / `--no-eject`
+- [ ] `arm watch` (`DiskArbitration`) detects disc insertion, auto-scans unknown USB drive if needed, spawns ripper, and rejects duplicate trigger via `flock`
+- [ ] `caffeinate -is` stays active during rip/transcode and exits cleanly on completion
+- [ ] `arm service install` / `status` / `uninstall` installs `com.arm.agent` `LaunchAgent` with `/opt/homebrew/bin` + `/usr/sbin` in `PATH`
+- [ ] `arm web` starts on `127.0.0.1:8080`, `admin`/`password` login works after `arm init`, `sysinfo` shows Apple VideoToolbox badge, manual rip button spawns non-blocking job, log viewer streams live logs
