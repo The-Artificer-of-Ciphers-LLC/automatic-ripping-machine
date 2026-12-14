@@ -4,23 +4,23 @@ Use this fork-local checklist to verify end-to-end behavior on physical macOS ha
 
 ## Environment & Prerequisites
 
-- [ ] Install Homebrew dependencies: `brew bundle` (from repo `Brewfile`)
-- [ ] Download MakeMKV from https://www.makemkv.com/download/, drag `MakeMKV.app` to `/Applications/`, and approve Gatekeeper (open once / System Settings → Privacy & Security)
-- [ ] Create venv and install editable package via `uv`: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[macos,web,dev]"`
-- [ ] Run `arm init` and confirm config/DB/logs created under `~/Library/Application Support/ARM/` and `~/Library/Logs/ARM/`
-- [ ] Run `arm doctor --json` and verify:
-  - [ ] `arm64` native slices for `HandBrakeCLI`, `ffmpeg`, `makemkvcon` (no Rosetta 2 warnings on Apple Silicon)
-  - [ ] `videotoolbox` encoders detected (`vt_h264`, `vt_h265`, `vt_h265_10bit`)
-  - [ ] `libdvdcss` and `libdiscid` found
-  - [ ] `cd-paranoia`, `flac`, `lsdvd`, `drutil`, `diskutil` found
-  - [ ] `tcc_volumes` passes (Removable Volumes / Full Disk Access)
-  - [ ] `digihub` auto-open actions disabled (Music / DVD Player set to Ignore)
+- [x] Install Homebrew dependencies: `brew bundle` (from repo `Brewfile`)
+- [x] Download MakeMKV from https://www.makemkv.com/download/, drag `MakeMKV.app` to `/Applications/`, and approve Gatekeeper (open once / System Settings → Privacy & Security)
+- [x] Create venv and install editable package via `uv`: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[macos,web,dev]"`
+- [x] Run `arm init` and confirm config/DB/logs created under `~/Library/Application Support/ARM/` and `~/Library/Logs/ARM/`
+- [x] Run `arm doctor --json` and verify:
+  - [x] `arm64` native slices for `HandBrakeCLI`, `ffmpeg`, `makemkvcon` (no Rosetta 2 warnings on Apple Silicon)
+  - [x] `videotoolbox` encoders detected (`vt_h264`, `vt_h265`, `vt_h265_10bit`)
+  - [x] `libdvdcss` and `libdiscid` found
+  - [x] `cd-paranoia`, `flac`, `lsdvd`, `drutil`, `diskutil` found
+  - [x] `tcc_volumes` passes (Removable Volumes / Full Disk Access)
+  - [x] `digihub` auto-open actions disabled (Music / DVD Player set to Ignore)
 
 ## Optical Media Matrix
 
 | Scenario | Apple Silicon (`arm64`) | Intel (`x86_64`) | Notes / Verification |
 |---|---|---|---|
-| **DVD (Standard)** | [ ] Pass | [ ] Pass | `VIDEO_TS` detection, `pydvdid` CRC64 + OMDb/TMDb, MakeMKV/HandBrake VideoToolbox transcode, file move, auto-eject |
+| **DVD (Standard)** | [x] Pass | [ ] Pass | Verified on `Baby Neptune` (Job #2, `disctype=dvd`, `0:13:14`, `H.265 10-bit (VideoToolbox)` HEVC+AAC MKVs verified via `ffprobe`, auto-ejected) |
 | **DVD (Track-99 DRM)** | [ ] Pass | [ ] Pass | `PREVENT_99: true` rejects cleanly; `PREVENT_99: false` falls back to MakeMKV |
 | **Blu-ray (1080p)** | [ ] Pass | [ ] Pass | `BDMV/META/DL/bdmt_eng.xml` parsing, `MakeMKV.app` `disc:<idx>`, `HB_PRESET_BD` VideoToolbox transcode |
 | **UHD 4K Blu-ray** | [ ] Pass | [ ] Pass | LibreDrive `MakeMKV.app` rip, `ffprobe` >= 2160p triggers `HB_PRESET_UHD` |
