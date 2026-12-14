@@ -223,3 +223,63 @@ def test_import_movie_add_does_not_hardcode_sr0(ui_client, monkeypatch, tmp_path
     movie_group = re.match(r"^(.*) \((\d{4})\)$", "Sample Movie (2024)")
     ui_utils.import_movie_add("poster.jpg", "tt0000000", movie_group, str(movie_dir))
     assert created_args == [((), {})]
+
+
+def test_startup_then_home_page_has_no_detached_ui_settings(monkeypatch, tmp_path):
+    """GET / succeeds after runui.startup() commits and exits its app context."""
+    from pathlib import Path
+    import arm.config.config as cfg_mod
+    import arm.db as arm_db
+    from arm.models.system_info import SystemInfo
+    from arm.models.ui_settings import UISettings
+    from arm.models.user import User
+    import arm.runui as runui
+    import arm.ui as ui_mod
+    import arm.ui.settings.DriveUtils as drive_utils
+
+    db_file = tmp_path / "arm.db"
+    raw_dir = tmp_path / "raw"
+    transcode_dir = tmp_path / "transcode"
+    completed_dir = tmp_path / "completed"
+    log_dir = tmp_path / "logs"
+    for directory in (raw_dir, transcode_dir, completed_dir, log_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    cfg_file = tmp_path / "arm.yaml"
+    cfg_file.write_text(
+        f"DBFILE: {db_file}\n"
+        f"RAW_PATH: {raw_dir}/\n"
+        f"TRANSCODE_PATH: {transcode_dir}/\n"
+        f"COMPLETED_PATH: {completed_dir}/\n"
+        f"LOGPATH: {log_dir}/\n"
+        "DISABLE_LOGIN: true\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ARM_CONFIG_FILE", str(cfg_file))
+    cfg_mod.reload_config(cfg_file)
+
+    db_url = f"sqlite:///{db_file}"
+    migrations_dir = Path(arm_db.__file__).resolve().parent / "migrations"
+    arm_db.init_db(db_url)
+    arm_db.run_migrations(db_url, migrations_dir)
+    with arm_db.session_scope() as session:
+        if session.query(User).count() == 0:
+            session.add(User(email="admin", password=b"pw", hashed=b"salt"))
+        if session.query(SystemInfo).count() == 0:
+            session.add(SystemInfo())
+        if session.query(UISettings).count() == 0:
+            session.add(UISettings(True, True, "spacelab", "en", 2000, 100, 6500))
+
+    monkeypatch.setattr(ui_mod, "_app", None)
+    monkeypatch.setattr(drive_utils, "get_platform", lambda: SimpleNamespace(list_optical_drives=lambda: []))
+
+    flask_app = ui_mod.create_app(cfg_file)
+    flask_app.config.update(TESTING=True, LOGIN_DISABLED=True)
+    runui.startup(flask_app)
+
+    assert isinstance(flask_app.jinja_env.globals["armui_cfg"], dict)
+    resp = flask_app.test_client().get("/")
+    assert resp.status_code == 200
+    assert b"DetachedInstanceError" not in resp.data
+    assert b"This page does" not in resp.data
+    assert b"setInterval(refreshJobs," in resp.data

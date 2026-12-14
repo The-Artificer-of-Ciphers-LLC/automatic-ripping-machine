@@ -200,6 +200,22 @@ def arm_db_check():
     return db
 
 
+def _ui_settings_snapshot(armui_cfg):
+    """Return a plain dict copy of UISettings so Jinja globals never hold a detached ORM instance."""
+    if armui_cfg is None:
+        return None
+    return {
+        "id": armui_cfg.id,
+        "use_icons": armui_cfg.use_icons,
+        "save_remote_images": armui_cfg.save_remote_images,
+        "bootstrap_skin": armui_cfg.bootstrap_skin,
+        "language": armui_cfg.language,
+        "index_refresh": armui_cfg.index_refresh,
+        "database_limit": armui_cfg.database_limit,
+        "notify_refresh": armui_cfg.notify_refresh,
+    }
+
+
 def arm_db_cfg():
     """
     Check if the database exists prior to creating global ui settings
@@ -213,8 +229,8 @@ def arm_db_cfg():
     # if the database has been updated
     # UISettings could be incorrect, return None
     try:
-        armui_cfg = UISettings.query.get(1)
-        app.jinja_env.globals.update(armui_cfg=armui_cfg)
+        armui_cfg = db.session.get(UISettings, 1)
+        app.jinja_env.globals.update(armui_cfg=_ui_settings_snapshot(armui_cfg))
     except Exception as e:
         app.logger.debug(f"arm_cfg request error {e}")
         armui_cfg = None

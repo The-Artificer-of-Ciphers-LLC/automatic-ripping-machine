@@ -237,7 +237,7 @@ def save_ui_settings():
     """
     form = UiSettingsForm()
     success = False
-    arm_ui_cfg = UISettings.query.get(1)
+    arm_ui_cfg = db.session.get(UISettings, 1)
     if form.validate_on_submit():
         use_icons = (str(form.use_icons.data).strip().lower() == "true")
         save_remote_images = (str(form.save_remote_images.data).strip().lower() == "true")
@@ -249,10 +249,8 @@ def save_ui_settings():
         arm_ui_cfg.database_limit = format(form.database_limit.data)
         arm_ui_cfg.notify_refresh = format(form.notify_refresh.data)
         db.session.commit()
+        app.jinja_env.globals.update(armui_cfg=ui_utils._ui_settings_snapshot(arm_ui_cfg))
         success = True
-    # Masking the jinja update, otherwise an error is thrown
-    # sqlalchemy.orm.exc.DetachedInstanceError: Instance <UISettings at 0x7f294c109fd0>
-    # app.jinja_env.globals.update(armui_cfg=arm_ui_cfg)
     return {'success': success, 'settings': str(arm_ui_cfg), 'form': 'arm ui settings'}
 
 
