@@ -24,7 +24,7 @@ Use this fork-local checklist to verify end-to-end behavior on physical macOS ha
 | **DVD (Track-99 DRM)** | [ ] Pass | [ ] Pass | `PREVENT_99: true` rejects cleanly; `PREVENT_99: false` falls back to MakeMKV |
 | **Blu-ray (1080p)** | [x] Pass | [ ] Pass | Verified on `STAR TREK TNG S1 D1` (Job #5, `disctype=bluray`, `1:55:32`, 5 tracks / ~59 GB raw MakeMKV -> 5 `H.265 10-bit (VideoToolbox)` `hevc Main 10` 1080p + AAC MKVs verified via `ffprobe`, raw cleaned, auto-ejected; disc had no `bdmt_eng.xml`) |
 | **UHD 4K Blu-ray** | [ ] Pass | [ ] Pass | LibreDrive `MakeMKV.app` rip, `ffprobe` >= 2160p triggers `HB_PRESET_UHD` |
-| **Audio CD (Native)** | [ ] Pass | [ ] Pass | `diskutil unmountDisk force`, `libdiscid` + MusicBrainz, `cd-paranoia -B`, `flac` + `mutagen` tags + Cover Art |
+| **Audio CD (Native)** | [x] Pass | [ ] Pass | Verified on `Mary Spender — Songbook Volumes III & IV` (Job #7, `disctype=music`, `0:12:52`, `libdiscid` + MusicBrainz + CAA cover art, `cd-paranoia -B` -> 18 lossless `44.1kHz/16-bit` FLACs / `320.91 MB` in `completed/music/Mary Spender/Songbook Volumes III & IV/` with `ARTIST`/`ALBUM`/`DATE`/cover art tags, `job.path` and `track.filesize` persisted, raw cleaned, auto-ejected) |
 | **Audio CD (No Match)** | [ ] Pass | [ ] Pass | Missing MusicBrainz match falls back to `Unknown Artist/Unknown Album` without error |
 | **Data / ISO (`dd`)** | [x] Pass | [ ] Pass | Verified on `DVDVolume` (Side B DVD-Audio `AUDIO_TS`, Job #4, `disctype=data`, `0:18:51`, BSD `dd bs=2048` -> valid `3.5G` UDF 1.5 `.iso`, raw cleaned, auto-ejected) |
 | **Data / ISO (`hdiutil`)** | [ ] Pass | [ ] Pass | `DATA_RIP_METHOD: hdiutil` produces valid `.iso` via `hdiutil makehybrid` |
