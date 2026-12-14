@@ -10,4 +10,8 @@ brew "libcdio-paranoia"
 brew "flac"
 brew "lame"
 brew "openjdk" # Optional: required by MakeMKV for Blu-ray BD-J menu/playlist obfuscation
-cask "makemkv"
+
+# MakeMKV is required for Blu-ray and protected DVD ripping, but Homebrew disabled
+# `cask "makemkv"` on 2026-09-01 due to macOS Gatekeeper checks.
+# Download MakeMKV directly from https://www.makemkv.com/download/ and drag
+# MakeMKV.app into /Applications/MakeMKV.app.

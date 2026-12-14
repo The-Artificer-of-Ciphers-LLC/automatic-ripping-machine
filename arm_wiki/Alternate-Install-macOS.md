@@ -14,7 +14,7 @@ ARM can run natively on macOS (Apple Silicon and Intel) without Docker or a virt
 
 ## Step 1: Install System Dependencies with Homebrew
 
-Clone the repository and install all required macOS formulae and the MakeMKV cask using the included `Brewfile`:
+Clone the repository and install all required macOS formulae using the included `Brewfile`:
 
 ```bash
 git clone https://github.com/automatic-ripping-machine/automatic-ripping-machine.git
@@ -22,7 +22,11 @@ cd automatic-ripping-machine
 brew bundle
 ```
 
-This installs `handbrake` (`HandBrakeCLI`), `ffmpeg`, `libdvdcss`, `libdiscid`, `lsdvd`, `libcdio-paranoia` (`cd-paranoia`), `flac`, `lame`, `openjdk` (for Blu-ray BD-J support in MakeMKV), and `makemkv` (`/Applications/MakeMKV.app`).
+This installs `handbrake` (`HandBrakeCLI`), `ffmpeg`, `libdvdcss`, `libdiscid`, `lsdvd`, `libcdio-paranoia` (`cd-paranoia`), `flac`, `lame`, and `openjdk` (optional, for Blu-ray BD-J support in MakeMKV; if needed for system Java wrappers, run `sudo ln -sfn /opt/homebrew/opt/openjdk/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk.jdk`).
+
+Next, install **MakeMKV** manually into `/Applications/MakeMKV.app`:
+- Homebrew disabled `cask "makemkv"` on 2026-09-01 due to macOS Gatekeeper checks.
+- Download the latest macOS `.dmg` from [makemkv.com/download](https://www.makemkv.com/download/) and drag `MakeMKV.app` into `/Applications/`.
 
 ---
 
@@ -47,7 +51,7 @@ pip install -e ".[macos,web]"
 
 macOS marks newly downloaded `.app` bundles with Gatekeeper quarantine (`com.apple.quarantine`). Before ARM invokes `makemkvcon`:
 
-1. Open **MakeMKV** once from `/Applications/MakeMKV.app` (or right-click → **Open** if Gatekeeper prompts) so macOS verifies the application.
+1. Open **MakeMKV** once from `/Applications/MakeMKV.app` (if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/MakeMKV.app`) so macOS verifies the application.
 2. Enter your MakeMKV registration key in the MakeMKV GUI (or set `MAKEMKV_PERMA_KEY` in `arm.yaml`), which stores `app_Key` in `~/Library/MakeMKV/settings.conf`.
 
 ARM automatically locates `/Applications/MakeMKV.app/Contents/MacOS/makemkvcon` and reads `~/Library/MakeMKV/settings.conf` on macOS. See [MakeMKV](MakeMKV-Info) for additional details.

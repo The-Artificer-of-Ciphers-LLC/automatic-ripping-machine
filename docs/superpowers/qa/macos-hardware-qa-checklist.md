@@ -5,6 +5,7 @@ Use this fork-local checklist to verify end-to-end behavior on physical macOS ha
 ## Environment & Prerequisites
 
 - [ ] Install Homebrew dependencies: `brew bundle` (from repo `Brewfile`)
+- [ ] Download MakeMKV from https://www.makemkv.com/download/, drag `MakeMKV.app` to `/Applications/`, and approve Gatekeeper (open once / System Settings → Privacy & Security)
 - [ ] Install editable package: `pip install -e ".[macos,web,dev]"`
 - [ ] Run `arm init` and confirm config/DB/logs created under `~/Library/Application Support/ARM/` and `~/Library/Logs/ARM/`
 - [ ] Run `arm doctor --json` and verify:
