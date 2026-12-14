@@ -169,6 +169,21 @@
                                      height="20px" alt="Get Help from the wiki!"></a>
                         {% endif %}
                         </li>
+                        <!-- Apple VideoToolbox -->
+                        <li class="list-group-item text-center">
+                            Apple VideoToolbox: {% if stats['hw_support'].get('videotoolbox') %}
+                            <img src="{{ url_for('static', filename='img/success.png') }}"
+                                 alt="update image" width="20px" height="20px">
+                        {% else %}
+                            <img src="{{ url_for('static', filename='img/fail.png') }}"
+                                 alt="update image" width="20px" height="20px">
+                            <a href="https://github.com/automatic-ripping-machine/automatic-ripping-machine/wiki/"
+                               target=”_blank”>
+                                <img title="Get Help from the wiki!"
+                                     src="{{ url_for('static', filename='img/info.png') }}" width="20px"
+                                     height="20px" alt="Get Help from the wiki!"></a>
+                        {% endif %}
+                        </li>
                     </ul>
                 </div>
             </div>

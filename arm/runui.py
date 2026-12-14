@@ -59,7 +59,9 @@ def is_docker():
 
 
 def get_host():
-    host = cfg.arm_config['WEBSERVER_IP']
+    host = cfg.arm_config.get('WEBSERVER_IP', '')
+    if sys.platform == 'darwin' and (not host or host == 'x.x.x.x'):
+        return '127.0.0.1'
     # Check if auto ip address 'x.x.x.x' or if inside docker - set internal ip from host and use WEBSERVER_IP for notify
     if host == 'x.x.x.x' or is_docker():
         from arm.core.utils import get_local_ip

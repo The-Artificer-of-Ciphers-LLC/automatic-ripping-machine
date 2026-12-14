@@ -18,6 +18,7 @@ import platform
 import importlib
 import re
 import subprocess
+import sys
 from datetime import datetime
 import os
 
@@ -29,6 +30,8 @@ from flask import render_template, request, flash, \
     redirect, Blueprint, session, url_for
 
 import arm.ui.utils as ui_utils
+from arm.core.service import ArmService
+from arm.platform import get_platform
 from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import app, db
 from arm.models.job import Job
@@ -145,14 +148,28 @@ def settings():
 
 
 def check_hw_transcode_support():
-    cmd = f"nice {cfg.arm_config['HANDBRAKE_CLI']}"
-
-    app.logger.debug(f"Sending command: {cmd}")
     hw_support_status = {
         "nvidia": False,
         "intel": False,
-        "amd": False
+        "amd": False,
+        "videotoolbox": False,
     }
+    if sys.platform == "darwin":
+        try:
+            caps = get_platform().detect_hw_encoders(
+                cfg.arm_config.get("HANDBRAKE_CLI", "HandBrakeCLI"),
+                cfg.arm_config.get("FFMPEG_CLI", "ffmpeg"),
+            )
+            hw_support_status["videotoolbox"] = bool(
+                caps.vt_h264 or caps.vt_h265 or caps.vt_h265_10bit
+            )
+        except Exception as exc:
+            app.logger.debug(f"VideoToolbox detection failed: {exc}")
+        return hw_support_status
+
+    cmd = f"nice {cfg.arm_config['HANDBRAKE_CLI']}"
+
+    app.logger.debug(f"Sending command: {cmd}")
     try:
         hand_brake_output = arm_subprocess(f"{cmd}", shell=True, check=True)
 
@@ -392,35 +409,20 @@ def drive_manual(manual_id):
     """
     Manually start a job on ARM
     """
-
     drive = SystemDrives.query.filter_by(drive_id=manual_id).first()
-    dev_path = drive.mount.removeprefix('/dev/')
+    if drive is None:
+        flash(f"Drive {manual_id} not found", "danger")
+        return redirect('/settings')
 
-    cmd = os.path.join(
-        cfg.arm_config["INSTALLPATH"],
-        f"scripts/docker/docker_arm_wrapper.sh {dev_path}",
-    )
-    app.logger.debug(f"Running command[{cmd}]")
-
-    # Manually start ARM if the udev rules are not working for some reason
     try:
-        manual_process = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        stdout, stderr = manual_process.communicate()
-
-        if manual_process.returncode != 0:
-            raise subprocess.CalledProcessError(manual_process.returncode, cmd, output=stdout, stderr=stderr)
-
-        message = f"Manually starting a job on Drive: '{drive.name}'"
+        pid = ArmService().start_rip(drive.mount, background=True)
+        message = f"Manually starting a job on Drive: '{drive.name}' (PID {pid})"
         status = "success"
-        app.logger.debug(stdout)
-
-    except subprocess.CalledProcessError as e:
+    except Exception as e:
         message = f"Failed to start a job on Drive: '{drive.name}' See logs for info"
         status = "danger"
         app.logger.error(message)
         app.logger.error(f"error: {e}")
-        app.logger.error(f"stdout: {e.output}")
-        app.logger.error(f"stderr: {e.stderr}")
 
     flash(message, status)
     return redirect('/settings')

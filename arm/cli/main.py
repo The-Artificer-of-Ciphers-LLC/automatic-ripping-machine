@@ -10,6 +10,7 @@ from arm.cli.commands_rip import rip_cmd
 from arm.cli.commands_service import service_group
 from arm.cli.commands_setup import config_group, doctor_cmd, init_cmd
 from arm.cli.commands_watch import watch_cmd
+from arm.cli.commands_web import web_cmd
 
 
 @click.group(help="Automatic Ripping Machine (ARM) command-line interface.")
@@ -27,6 +28,7 @@ cli.add_command(jobs_cmd)
 cli.add_command(logs_cmd)
 cli.add_command(abandon_cmd)
 cli.add_command(watch_cmd)
+cli.add_command(web_cmd)
 cli.add_command(service_group)
 
 

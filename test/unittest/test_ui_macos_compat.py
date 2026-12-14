@@ -1,0 +1,225 @@
+"""Tests for localhost Flask UI macOS compatibility and `arm web` command."""
+
+from __future__ import annotations
+
+import os
+import signal
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from click.testing import CliRunner
+
+from arm.platform.base import HwEncoderCapabilities
+
+
+@pytest.fixture
+def ui_client(monkeypatch, tmp_path):
+    """Create a Flask test client with an isolated SQLite DB and login disabled."""
+    cfg_file = tmp_path / "arm.yaml"
+    cfg_file.write_text(f"DBFILE: {tmp_path / 'arm.db'}\n")
+    monkeypatch.setenv("ARM_CONFIG_FILE", str(cfg_file))
+
+    import arm.ui
+
+    monkeypatch.setattr(arm.ui, "_app", None)
+    from arm.ui import app, db, utils as ui_utils
+    import arm.ui.routes  # noqa: F401
+
+    monkeypatch.setattr(ui_utils, "metadata_selector", lambda *args, **kwargs: None)
+    with app.app_context():
+        db.create_all()
+        app.config.update(TESTING=True, LOGIN_DISABLED=True)
+        yield app, db, app.test_client()
+        db.session.rollback()
+        db.session.remove()
+
+
+def test_arm_web_cli_runs_waitress_and_opens_browser(monkeypatch):
+    """`arm web` starts the Flask app via waitress and opens the browser when `--open` is passed."""
+    from arm.cli.main import cli
+    import arm.cli.commands_web as commands_web
+    import arm.runui as runui
+    import waitress
+
+    fake_app = MagicMock()
+    startup_calls = []
+    serve_calls = []
+    opened_urls = []
+
+    monkeypatch.setattr(commands_web, "create_app", lambda: fake_app)
+    monkeypatch.setattr(runui, "startup", lambda flask_app=None: startup_calls.append(flask_app))
+    monkeypatch.setattr(
+        waitress,
+        "serve",
+        lambda flask_app, host=None, port=None, threads=None: serve_calls.append(
+            (flask_app, host, port, threads)
+        ),
+    )
+    monkeypatch.setattr(commands_web.webbrowser, "open", lambda url: opened_urls.append(url) or True)
+
+    result = CliRunner().invoke(cli, ["web", "--host", "127.0.0.1", "--port", "9090", "--open"])
+
+    assert result.exit_code == 0, result.output
+    assert startup_calls == [fake_app]
+    assert opened_urls == ["http://127.0.0.1:9090"]
+    assert serve_calls == [(fake_app, "127.0.0.1", 9090, 40)]
+
+
+def test_runui_get_host_defaults_to_localhost_on_darwin(monkeypatch):
+    """On macOS, `x.x.x.x` or empty WEBSERVER_IP defaults to 127.0.0.1 without auto-detect."""
+    import sys
+    import arm.core.utils as core_utils
+    import arm.runui as runui
+
+    utils_mod = sys.modules.get("arm.core.utils", core_utils)
+    arm_cfg = {"WEBSERVER_IP": "x.x.x.x"}
+    monkeypatch.setattr(runui, "cfg", SimpleNamespace(arm_config=arm_cfg))
+    monkeypatch.setattr(runui, "is_docker", lambda: False)
+    monkeypatch.setattr(
+        utils_mod,
+        "get_local_ip",
+        lambda: pytest.fail("get_local_ip should not be called on darwin for x.x.x.x/empty"),
+    )
+
+    monkeypatch.setattr(runui.sys, "platform", "darwin")
+    arm_cfg["WEBSERVER_IP"] = "x.x.x.x"
+    assert runui.get_host() == "127.0.0.1"
+
+    arm_cfg["WEBSERVER_IP"] = ""
+    assert runui.get_host() == "127.0.0.1"
+
+    arm_cfg["WEBSERVER_IP"] = "127.0.0.2"
+    assert runui.get_host() == "127.0.0.2"
+
+    monkeypatch.setattr(runui.sys, "platform", "linux")
+    arm_cfg["WEBSERVER_IP"] = "x.x.x.x"
+    monkeypatch.setattr(utils_mod, "get_local_ip", lambda: "10.0.0.42")
+    assert runui.get_host() == "10.0.0.42"
+
+
+def test_manual_drive_route_uses_arm_service_without_docker_wrapper(ui_client, monkeypatch):
+    """GET /drive/manual/<id> spawns ArmService.start_rip(background=True) without docker_arm_wrapper.sh."""
+    _app, _db, client = ui_client
+    from arm.core.service import ArmService
+    import arm.ui.settings.settings as settings_routes
+
+    called = []
+    monkeypatch.setattr(
+        ArmService,
+        "start_rip",
+        lambda self, dev, **kw: called.append((dev, kw)) or 999,
+    )
+    monkeypatch.setattr(
+        settings_routes.subprocess,
+        "Popen",
+        lambda *a, **kw: pytest.fail("docker_arm_wrapper.sh Popen should not be called"),
+    )
+    fake_query = MagicMock()
+    fake_query.filter_by.return_value.first.return_value = SimpleNamespace(
+        drive_id=1, mount="/dev/disk4", name="External BD"
+    )
+    monkeypatch.setattr(settings_routes.SystemDrives, "query", fake_query)
+
+    resp = client.get("/drive/manual/1")
+    assert resp.status_code == 302
+    assert called == [("/dev/disk4", {"background": True})]
+
+
+def test_check_hw_transcode_support_detects_videotoolbox_on_darwin(ui_client, monkeypatch):
+    """check_hw_transcode_support reports Apple VideoToolbox via platform backend on macOS."""
+    import arm.ui.settings.settings as settings_routes
+
+    monkeypatch.setattr(settings_routes.sys, "platform", "darwin")
+    fake_platform = SimpleNamespace(
+        detect_hw_encoders=lambda hb, ff: HwEncoderCapabilities(vt_h264=True, vt_h265=False)
+    )
+    monkeypatch.setattr(settings_routes, "get_platform", lambda: fake_platform)
+
+    support = settings_routes.check_hw_transcode_support()
+    assert support["videotoolbox"] is True
+    assert support["nvidia"] is False
+    assert support["intel"] is False
+    assert support["amd"] is False
+
+
+def test_sysinfo_template_renders_videotoolbox_status(ui_client):
+    """sysinfo.html displays Apple VideoToolbox hardware transcoding status."""
+    app, _db, _client = ui_client
+    from flask import render_template
+
+    with app.test_request_context("/settings"):
+        html = render_template(
+            "settings/sysinfo.html",
+            server=SimpleNamespace(
+                name="mac",
+                description="macOS",
+                cpu="Apple M2",
+                mem_total=16,
+                storage_transcode_free=100,
+                storage_completed_free=100,
+            ),
+            serverutil=SimpleNamespace(
+                cpu_temp=None,
+                cpu_util=10,
+                memory_free=8,
+                memory_used=8,
+                memory_percent=50,
+                storage_transcode_percent=20,
+                storage_transcode_free=100,
+                storage_completed_percent=20,
+                storage_completed_free=100,
+            ),
+            stats={"hw_support": {"intel": False, "nvidia": False, "amd": False, "videotoolbox": True}},
+            arm_path="/tmp/arm",
+            media_path="/tmp/media",
+        )
+    assert "Apple VideoToolbox" in html
+
+
+def test_restart_ui_does_not_execute_pkill(ui_client, monkeypatch):
+    """restart_ui never executes `pkill python3` and signals only the current process."""
+    import subprocess
+    import arm.ui.json_api as json_api
+
+    killed = []
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda *a, **kw: pytest.fail("pkill python3 must never be executed"),
+    )
+    monkeypatch.setattr(json_api.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+
+    result = json_api.restart_ui()
+    assert killed == [(os.getpid(), signal.SIGTERM)]
+    assert result["success"] is True
+
+
+def test_import_movie_add_does_not_hardcode_sr0(ui_client, monkeypatch, tmp_path):
+    """import_movie_add creates Job() without hardcoding '/dev/sr0'."""
+    import re
+
+    _app, _db, _client = ui_client
+    import arm.ui.utils as ui_utils
+
+    movie_dir = tmp_path / "Sample Movie (2024)"
+    movie_dir.mkdir()
+    (movie_dir / "movie.mkv").write_bytes(b"0")
+
+    monkeypatch.setattr(ui_utils, "job_dupe_check", lambda crc: (False, None))
+    monkeypatch.setattr(ui_utils.os, "listdir", lambda p: ["movie.mkv"])
+    monkeypatch.setattr(ui_utils.db.session, "add", lambda obj: None)
+    monkeypatch.setattr(ui_utils.db.session, "commit", lambda: None)
+
+    created_args = []
+    real_job = ui_utils.Job
+
+    def _capture_job(*args, **kwargs):
+        created_args.append((args, kwargs))
+        return real_job(*args, **kwargs)
+
+    monkeypatch.setattr(ui_utils, "Job", _capture_job)
+
+    movie_group = re.match(r"^(.*) \((\d{4})\)$", "Sample Movie (2024)")
+    ui_utils.import_movie_add("poster.jpg", "tt0000000", movie_group, str(movie_dir))
+    assert created_args == [((), {})]

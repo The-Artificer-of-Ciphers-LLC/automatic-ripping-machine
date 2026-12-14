@@ -100,23 +100,23 @@ class TestActiveRipsPage(unittest.TestCase):
 
 
 class TestManualStartDevicePath(unittest.TestCase):
-    """drive_manual: lstrip('/dev/') strips characters, so /dev/dvd became ''"""
+    """drive_manual: delegates to ArmService.start_rip with the full drive.mount path."""
 
     def test_dev_prefix_is_removed_once(self):
         from arm.ui import app
 
         drives = MagicMock()
         drives.filter_by.return_value.first.return_value = SimpleNamespace(mount="/dev/dvd", name="DVD")
-        process = MagicMock(returncode=0)
-        process.communicate.return_value = ("", "")
         with ExitStack() as stack:
             stack.enter_context(app.test_request_context("/drive/manual/1"))
             stack.enter_context(patch.object(settings_routes.SystemDrives, "query", drives))
-            popen = stack.enter_context(patch.object(settings_routes.subprocess, "Popen", return_value=process))
+            start_rip = stack.enter_context(
+                patch.object(settings_routes.ArmService, "start_rip", return_value=1234)
+            )
             stack.enter_context(patch.object(settings_routes, "flash"))
             stack.enter_context(patch.object(settings_routes, "redirect", return_value="redirected"))
             settings_routes.drive_manual.__wrapped__("1")
-        self.assertTrue(popen.call_args.args[0].endswith("docker_arm_wrapper.sh dvd"))
+        start_rip.assert_called_once_with("/dev/dvd", background=True)
 
 
 class TestNewDriveCount(unittest.TestCase):

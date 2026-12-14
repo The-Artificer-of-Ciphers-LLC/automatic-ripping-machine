@@ -4,7 +4,7 @@ Also used to connect to both omdb and tmdb
 """
 import contextlib
 import os
-import subprocess
+import signal
 import re
 import html
 from collections import deque
@@ -618,11 +618,5 @@ def get_notify_timeout(notify_timeout):
 
 def restart_ui():
     app.logger.debug("Arm ui shutdown....")
-    shutdown_code = subprocess.check_output(
-        "pkill python3",
-        shell=True
-    ).decode("utf-8")
-    # Nothing should work past here as the ui will die after running code above
-    app.logger.debug(f"Arm ui shutdown ran into a problem... exit code: {shutdown_code}")
-    return_json = {'success': False, 'error': f"Shutting down A.R.M UI....exit code: {shutdown_code}"}
-    return return_json
+    os.kill(os.getpid(), signal.SIGTERM)
+    return {'success': True, 'message': 'Shutting down A.R.M UI...'}

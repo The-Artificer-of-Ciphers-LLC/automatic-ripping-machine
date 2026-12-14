@@ -872,7 +872,7 @@ def import_movie_add(poster_image, imdb_id, movie_group, my_path):
     }
     app.logger.debug(movie_dict)
     # Create the new job and use the found values
-    new_movie = Job("/dev/sr0")
+    new_movie = Job()
     new_movie.title = movie_dict['title']
     new_movie.year = movie_dict['year']
     new_movie.crc_id = hash_object.hexdigest()
