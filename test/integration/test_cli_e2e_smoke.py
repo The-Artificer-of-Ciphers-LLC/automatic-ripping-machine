@@ -124,7 +124,7 @@ def test_identify_dvd_runs_cleanly_on_video_ts_fixture(monkeypatch, tmp_path):
     monkeypatch.setitem(cfg_mod.arm_config, "OMDB_API_KEY", "")
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: (_ for _ in ()).throw(OSError("offline")))
     monkeypatch.setattr(identify.utils, "database_updater", lambda *a, **kw: True)
-    monkeypatch.setattr(identify, "arm_subprocess", lambda cmd: "")
+    monkeypatch.setattr(identify, "_run_lsdvd_tracks", lambda target: [])
 
     job = SimpleNamespace(
         label="BABY_NEPTUNE",
@@ -142,3 +142,23 @@ def test_identify_dvd_runs_cleanly_on_video_ts_fixture(monkeypatch, tmp_path):
     )
     identify.identify_dvd(job)
     assert job.title == "BABY_NEPTUNE"
+
+
+def test_run_lsdvd_tracks_ignores_libdvdread_stderr_warnings(monkeypatch):
+    """_run_lsdvd_tracks parses stdout cleanly even when libdvdread writes warnings to stderr."""
+    from arm.ripper import identify
+
+    fake_stdout = "lsdvd = {'device': '/Volumes/Baby Neptune', 'track': [{'ix': 1}, {'ix': 2}]}\n"
+    monkeypatch.setattr(
+        identify.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[0],
+            0,
+            stdout=fake_stdout,
+            stderr="libdvdread: Encrypted DVD support unavailable.\nCouldn't read enough bytes for title.\n",
+        ),
+    )
+    tracks = identify._run_lsdvd_tracks("/Volumes/Baby Neptune")
+    assert len(tracks) == 2
+    assert tracks[0]["ix"] == 1

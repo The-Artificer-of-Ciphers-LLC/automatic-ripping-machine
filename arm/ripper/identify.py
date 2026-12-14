@@ -2,6 +2,7 @@
 """Identification of dvd/bluray"""
 
 import os
+import subprocess
 import sys
 import logging
 import urllib
@@ -257,20 +258,42 @@ def identify_dvd(job):
         if sys.platform == "darwin" and job.mountpoint and os.path.isdir(job.mountpoint)
         else job.devpath
     )
-    output = arm_subprocess(["lsdvd", "-Oy", lsdvd_target])
-    if output:
-        try:
-            # literal_eval only accepts literals so we have to adjust the output slightly
-            tracks = literal_eval(re.sub(r"^.*\{", "{", output)).get("track", [])
-            logging.debug(f"Detected {len(tracks)} tracks")
-            if len(tracks) == 99:
-                job.has_track_99 = True
-                if cfg.arm_config["PREVENT_99"]:
-                    raise utils.RipperException("Track 99 found and PREVENT_99 is enabled")
-        except (SyntaxError, AttributeError) as e:
-            logging.error("Failed to parse lsdvd output", exc_info=e)
+    tracks = _run_lsdvd_tracks(lsdvd_target)
+    if tracks:
+        logging.debug(f"Detected {len(tracks)} tracks")
+        if len(tracks) == 99:
+            job.has_track_99 = True
+            if cfg.arm_config["PREVENT_99"]:
+                raise utils.RipperException("Track 99 found and PREVENT_99 is enabled")
 
     return True
+
+
+def _run_lsdvd_tracks(target: str) -> list:
+    """Run ``lsdvd -Oy`` keeping stderr separate so libdvdread warnings don't break literal_eval."""
+    try:
+        res = subprocess.run(
+            ["lsdvd", "-Oy", target],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logging.debug("lsdvd invocation failed for %s: %s", target, exc)
+        return []
+
+    if res.stderr:
+        logging.debug("lsdvd stderr: %s", res.stderr.strip())
+    if res.returncode != 0 or not (res.stdout or "").strip():
+        return []
+    try:
+        payload = re.sub(r"^.*?\{", "{", res.stdout, count=1, flags=re.DOTALL)
+        parsed = literal_eval(payload)
+        return parsed.get("track", []) if isinstance(parsed, dict) else []
+    except (SyntaxError, ValueError, AttributeError) as exc:
+        logging.error("Failed to parse lsdvd output", exc_info=exc)
+        return []
 
 
 def get_video_details(job):
