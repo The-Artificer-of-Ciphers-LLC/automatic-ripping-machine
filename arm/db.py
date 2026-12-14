@@ -16,6 +16,44 @@ Base = declarative_base()
 
 _engine: Engine | None = None
 _session_factory: scoped_session | None = None
+_standalone_session_factory: scoped_session | None = None
+
+
+def _remove_session_factory(factory: scoped_session | None) -> None:
+    """Safely remove a scoped_session registry, ignoring missing Flask app context."""
+    if factory is None:
+        return
+    try:
+        factory.remove()
+    except RuntimeError:
+        # Flask-SQLAlchemy's scoped_session raises outside an app context
+        pass
+
+
+def _session_factory_has_context(factory: scoped_session) -> bool:
+    """Return False if ``factory``'s scopefunc raises RuntimeError outside an app context."""
+    scopefunc = getattr(getattr(factory, "registry", None), "scopefunc", None)
+    if callable(scopefunc):
+        try:
+            scopefunc()
+        except RuntimeError:
+            return False
+    return True
+
+
+def bind_flask_engine(engine: Engine, flask_session: scoped_session) -> None:
+    """Bind Flask-SQLAlchemy's engine/session while keeping a standalone fallback session."""
+    global _engine, _session_factory, _standalone_session_factory
+
+    _remove_session_factory(_standalone_session_factory)
+    if _session_factory is not None and _session_factory is not flask_session:
+        _remove_session_factory(_session_factory)
+    if _engine is not None and _engine is not engine:
+        _engine.dispose()
+
+    _engine = engine
+    _standalone_session_factory = scoped_session(sessionmaker(bind=engine, autoflush=False))
+    _session_factory = flask_session
 
 
 def _attach_sqlite_pragmas(engine: Engine) -> None:
@@ -34,14 +72,10 @@ def _attach_sqlite_pragmas(engine: Engine) -> None:
 
 def init_db(db_url: str) -> Engine:
     """Initialize the module-level SQLAlchemy engine and scoped session factory."""
-    global _engine, _session_factory
+    global _engine, _session_factory, _standalone_session_factory
 
-    if _session_factory is not None:
-        try:
-            _session_factory.remove()
-        except RuntimeError:
-            # Flask-SQLAlchemy's scoped_session raises outside an app context
-            pass
+    _remove_session_factory(_standalone_session_factory)
+    _remove_session_factory(_session_factory)
     if _engine is not None:
         _engine.dispose()
 
@@ -53,6 +87,7 @@ def init_db(db_url: str) -> Engine:
 
     _engine = engine
     _session_factory = scoped_session(sessionmaker(bind=engine, autoflush=False))
+    _standalone_session_factory = _session_factory
     return engine
 
 
@@ -67,6 +102,12 @@ def get_session() -> scoped_session:
     """Return the initialized SQLAlchemy scoped_session registry."""
     if _session_factory is None:
         raise RuntimeError("Database not initialized. Call init_db() first.")
+    if (
+        _standalone_session_factory is not None
+        and _session_factory is not _standalone_session_factory
+        and not _session_factory_has_context(_session_factory)
+    ):
+        return _standalone_session_factory
     return _session_factory
 
 

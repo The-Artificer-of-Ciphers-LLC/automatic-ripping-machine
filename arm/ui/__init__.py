@@ -33,8 +33,11 @@ class _ArmSQLAlchemy(SQLAlchemy):
     def session(self):
         if self._session_override is not None:
             return self._session_override
-        if not has_app_context() and arm_db._session_factory is not None:
-            return arm_db._session_factory
+        if not has_app_context():
+            if arm_db._standalone_session_factory is not None:
+                return arm_db._standalone_session_factory
+            if arm_db._session_factory is not None and arm_db._session_factory is not self._fsa_session:
+                return arm_db._session_factory
         return self._fsa_session
 
     @session.setter
@@ -111,15 +114,7 @@ def create_app(config_path: str | Path | None = None) -> Flask:
     with flask_app.app_context():
         if sqlitefile.startswith("sqlite"):
             arm_db._attach_sqlite_pragmas(db.engine)
-        if arm_db._session_factory is not None and arm_db._session_factory is not db.session:
-            try:
-                arm_db._session_factory.remove()
-            except RuntimeError:
-                pass
-        if arm_db._engine is not None and arm_db._engine is not db.engine:
-            arm_db._engine.dispose()
-        arm_db._engine = db.engine
-        arm_db._session_factory = db.session
+        arm_db.bind_flask_engine(db.engine, db.session)
 
     # Register route blueprints post-database declaration to avoid circular loops
     from arm.ui.settings.settings import route_settings

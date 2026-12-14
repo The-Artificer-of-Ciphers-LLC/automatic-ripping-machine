@@ -380,3 +380,69 @@ def test_polling_watcher_skips_empty_tray_placeholders(monkeypatch):
     monkeypatch.setattr("arm.platform.macos_watcher.MacOSPlatform", FakePlatform)
     events = list(watch_drives_polling(stop_event, interval=0.0))
     assert events == []
+
+
+def test_arm_service_works_outside_app_context_after_create_app(monkeypatch, tmp_path):
+    """ArmService/arm_db.session_scope works outside Flask app_context after create_app()."""
+    import arm.config.config as cfg_mod
+    import arm.core.service as service_mod
+    import arm.db as arm_db
+    from arm.core.service import ArmService
+    from arm.models.system_info import SystemInfo
+    from arm.models.ui_settings import UISettings
+    from arm.models.user import User
+    import arm.runui as runui
+    import arm.ui as ui_mod
+    import arm.ui.settings.DriveUtils as drive_utils
+
+    db_file = tmp_path / "arm.db"
+    raw_dir = tmp_path / "raw"
+    transcode_dir = tmp_path / "transcode"
+    completed_dir = tmp_path / "completed"
+    log_dir = tmp_path / "logs"
+    for directory in (raw_dir, transcode_dir, completed_dir, log_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    cfg_file = tmp_path / "arm.yaml"
+    cfg_file.write_text(
+        f"DBFILE: {db_file}\n"
+        f"RAW_PATH: {raw_dir}/\n"
+        f"TRANSCODE_PATH: {transcode_dir}/\n"
+        f"COMPLETED_PATH: {completed_dir}/\n"
+        f"LOGPATH: {log_dir}/\n"
+        "DISABLE_LOGIN: true\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ARM_CONFIG_FILE", str(cfg_file))
+    cfg_mod.reload_config(cfg_file)
+
+    db_url = f"sqlite:///{db_file}"
+    migrations_dir = Path(arm_db.__file__).resolve().parent / "migrations"
+    arm_db.init_db(db_url)
+    arm_db.run_migrations(db_url, migrations_dir)
+    with arm_db.session_scope() as session:
+        if session.query(User).count() == 0:
+            session.add(User(email="admin", password=b"pw", hashed=b"salt"))
+        if session.query(SystemInfo).count() == 0:
+            session.add(SystemInfo())
+        if session.query(UISettings).count() == 0:
+            session.add(UISettings(True, True, "spacelab", "en", 2000, 100, 6500))
+
+    fake_plat = types.SimpleNamespace(
+        list_optical_drives=lambda: [OpticalDriveInfo(devpath="/dev/disk4", raw_devpath="/dev/rdisk4")],
+        get_tray_status=lambda _dev: CDS.DISC_OK,
+    )
+    monkeypatch.setattr(ui_mod, "_app", None)
+    monkeypatch.setattr(drive_utils, "get_platform", lambda: fake_plat)
+    monkeypatch.setattr(service_mod, "get_platform", lambda: fake_plat)
+
+    flask_app = ui_mod.create_app(cfg_file)
+    runui.startup(flask_app)
+
+    svc = ArmService(cfg_file)
+    drives = svc.list_drives()
+    assert len(drives) == 1
+    assert drives[0]["mount"] == "/dev/disk4"
+    scanned = svc.scan_drives()
+    assert len(scanned) == 1
+    assert scanned[0]["mount"] == "/dev/disk4"
