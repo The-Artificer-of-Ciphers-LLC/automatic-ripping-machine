@@ -3,9 +3,12 @@ Class definition
  Server - class for managing system utilisation
 """
 
+import sys
+
 import psutil
 
 import arm.config.config as cfg
+from arm.core.utils import get_volume_space
 from arm.ui import app
 from flask import flash
 
@@ -94,9 +97,9 @@ class ServerUtil():
     def get_disk_space(self, filepath):
         # Hard drive space
         try:
-            disk_space = psutil.disk_usage(filepath).free
-            disk_space = round(disk_space / 1073741824, 1)
-            disk_percent = psutil.disk_usage(filepath).percent
+            _total, avail_bytes, disk_percent = get_volume_space(filepath)
+            divisor = 1_000_000_000 if sys.platform == "darwin" else 1073741824
+            disk_space = round(avail_bytes / divisor, 1)
         except FileNotFoundError:
             disk_space = 0
             disk_percent = 0

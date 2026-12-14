@@ -283,3 +283,73 @@ def test_startup_then_home_page_has_no_detached_ui_settings(monkeypatch, tmp_pat
     assert b"DetachedInstanceError" not in resp.data
     assert b"This page does" not in resp.data
     assert b"setInterval(refreshJobs," in resp.data
+
+
+def test_get_volume_space_uses_macos_purgeable_and_falls_back(monkeypatch, tmp_path):
+    """get_volume_space includes APFS purgeable space on darwin and falls back to psutil when unavailable."""
+    from arm.core import utils as core_utils
+
+    fake_usage = SimpleNamespace(total=4_000_000_000_000, free=18_100_000_000, percent=99.5)
+    monkeypatch.setattr(core_utils.psutil, "disk_usage", lambda _p: fake_usage)
+    monkeypatch.setattr(core_utils.sys, "platform", "darwin")
+
+    monkeypatch.setattr(
+        core_utils,
+        "_macos_foundation_volume_space",
+        lambda _p: (4_000_000_000_000, 1_400_000_000_000),
+    )
+    total, avail, pct = core_utils.get_volume_space(tmp_path)
+    assert total == 4_000_000_000_000
+    assert avail == 1_400_000_000_000
+    assert pct == 65.0
+
+    monkeypatch.setattr(core_utils, "_macos_foundation_volume_space", lambda _p: None)
+    total_fb, avail_fb, pct_fb = core_utils.get_volume_space(tmp_path)
+    assert (total_fb, avail_fb, pct_fb) == (4_000_000_000_000, 18_100_000_000, 99.5)
+
+
+def test_serverutil_and_sysinfo_render_tb_on_darwin(ui_client, monkeypatch, tmp_path):
+    """ServerUtil uses SI GB on darwin and sysinfo.html formats >=1000 GB as TB."""
+    from flask import render_template
+    from arm.ui.settings import ServerUtil as su_mod
+
+    app, _db, _client = ui_client
+    monkeypatch.setattr(su_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        su_mod,
+        "get_volume_space",
+        lambda _p: (4_000_000_000_000, 1_400_000_000_000, 65.0),
+    )
+    util = su_mod.ServerUtil.__new__(su_mod.ServerUtil)
+    free_gb, pct = util.get_disk_space(str(tmp_path))
+    assert free_gb == 1400.0
+    assert pct == 65.0
+
+    with app.test_request_context("/"):
+        html = render_template(
+            "settings/sysinfo.html",
+            server=SimpleNamespace(
+                name="mac",
+                description="macOS",
+                cpu="Apple Silicon",
+                mem_total=32,
+                storage_transcode_free=1400.0,
+                storage_completed_free=100.0,
+            ),
+            serverutil=SimpleNamespace(
+                cpu_temp=0,
+                cpu_util=10,
+                memory_free=16,
+                memory_used=16,
+                memory_percent=50,
+                storage_transcode_percent=65.0,
+                storage_transcode_free=1400.0,
+                storage_completed_percent=50.0,
+                storage_completed_free=100.0,
+            ),
+            stats={"hw_support": {"intel": False, "nvidia": False, "amd": False, "videotoolbox": True}},
+            arm_path=str(tmp_path),
+            media_path=str(tmp_path),
+        )
+    assert "1.40 TB" in html
+    assert "100.0 GB" in html

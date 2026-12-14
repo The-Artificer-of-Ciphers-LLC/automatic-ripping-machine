@@ -354,6 +354,12 @@ def clean_for_filename(string):
 
 def getsize(path):
     """Simple function to get the free space left in a path"""
+    import sys
+
+    if sys.platform == "darwin":
+        from arm.core.utils import get_volume_space
+
+        return get_volume_space(path)[1] / 1_000_000_000
     path_stats = os.statvfs(path)
     free = (path_stats.f_bavail * path_stats.f_frsize)
     free_gb = free / 1073741824
