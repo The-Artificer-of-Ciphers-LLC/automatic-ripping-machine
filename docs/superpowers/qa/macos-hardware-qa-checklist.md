@@ -32,7 +32,7 @@ Use this fork-local checklist to verify end-to-end behavior on physical macOS ha
 ## Watcher, Service & Localhost UI
 
 - [ ] `arm rip` foreground Rich progress bar updates smoothly; `Ctrl+C` (`SIGINT`) marks job `fail`, releases `flock`, and respects `AUTO_EJECT` / `--no-eject`
-- [ ] `arm watch` (`DiskArbitration`) detects disc insertion, auto-scans unknown USB drive if needed, spawns ripper, and rejects duplicate trigger via `flock`
+- [x] `arm watch` (`DiskArbitration`) detects disc insertion, auto-scans unknown USB drive if needed, spawns ripper, and rejects duplicate trigger via `flock`
 - [ ] `caffeinate -is` stays active during rip/transcode and exits cleanly on completion
-- [ ] `arm service install` / `status` / `uninstall` installs `com.arm.agent` `LaunchAgent` with `/opt/homebrew/bin` + `/usr/sbin` in `PATH`
-- [ ] `arm web` starts on `127.0.0.1:8080`, `admin`/`password` login works after `arm init`, `sysinfo` shows Apple VideoToolbox badge, manual rip button spawns non-blocking job, log viewer streams live logs
+- [x] `arm service install` / `status` / `uninstall` installs `com.arm.agent` `LaunchAgent` with `/opt/homebrew/bin` + `/usr/sbin` in `PATH`
+- [x] `arm web` starts on `127.0.0.1:8080`, `admin`/`password` login works after `arm init`, `sysinfo` shows Apple VideoToolbox badge, manual rip button spawns non-blocking job, log viewer streams live logs
