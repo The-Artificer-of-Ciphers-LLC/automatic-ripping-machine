@@ -9,7 +9,7 @@ import sys  # noqa: F401
 from getpass import getpass  # noqa: F401
 
 import bcrypt  # noqa: F401
-from flask import Flask, current_app  # noqa: F401
+from flask import Flask, current_app, has_app_context  # noqa: F401
 from flask.logging import default_handler  # noqa: F401
 from flask_cors import CORS
 from flask_login import LoginManager
@@ -21,10 +21,38 @@ from werkzeug.local import LocalProxy
 import arm.config.config as cfg
 import arm.db as arm_db
 from arm.db import Base
+from arm.models import _QueryProperty
+
+
+class _ArmSQLAlchemy(SQLAlchemy):
+    """SQLAlchemy extension that falls back to arm.db's standalone session outside app context."""
+
+    _session_override = None
+
+    @property
+    def session(self):
+        if self._session_override is not None:
+            return self._session_override
+        if not has_app_context() and arm_db._session_factory is not None:
+            return arm_db._session_factory
+        return self._fsa_session
+
+    @session.setter
+    def session(self, value) -> None:
+        if hasattr(self, "_fsa_session"):
+            self._session_override = value
+        else:
+            self._fsa_session = value
+
+    @session.deleter
+    def session(self) -> None:
+        self._session_override = None
+
 
 csrf = CSRFProtect()
 login_manager = LoginManager()
-db = SQLAlchemy(model_class=Base)
+db = _ArmSQLAlchemy(model_class=Base)
+Base.query = _QueryProperty()
 migrate = Migrate()
 
 _app: Flask | None = None
@@ -83,6 +111,13 @@ def create_app(config_path: str | Path | None = None) -> Flask:
     with flask_app.app_context():
         if sqlitefile.startswith("sqlite"):
             arm_db._attach_sqlite_pragmas(db.engine)
+        if arm_db._session_factory is not None and arm_db._session_factory is not db.session:
+            try:
+                arm_db._session_factory.remove()
+            except RuntimeError:
+                pass
+        if arm_db._engine is not None and arm_db._engine is not db.engine:
+            arm_db._engine.dispose()
         arm_db._engine = db.engine
         arm_db._session_factory = db.session
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -9,6 +10,8 @@ import pytest
 def test_import_config_without_existing_files_or_abcde(tmp_path, monkeypatch):
     missing = tmp_path / "missing.yaml"
     monkeypatch.setenv("ARM_CONFIG_FILE", str(missing))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "darwin")
 
     import arm.config.config as cfg
 

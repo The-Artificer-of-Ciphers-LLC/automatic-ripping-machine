@@ -373,9 +373,9 @@ def update_drive_job(job):
                         "Job will continue but drive association may fail.")
         return
     drive.new_job(job.job_id)
-    app.logger.debug(f"Updating Drive: ['{drive.serial_id}'|'{drive.mount}']"
-                     f" Current Job: [{drive.job_id_current}]"
-                     f" Previous Job: [{drive.job_id_previous}]")
+    logging.debug(f"Updating Drive: ['{drive.serial_id}'|'{drive.mount}']"
+                  f" Current Job: [{drive.job_id_current}]"
+                  f" Previous Job: [{drive.job_id_previous}]")
     try:
         db.session.commit()
         logging.debug("Database update with new Job ID to associated drive")

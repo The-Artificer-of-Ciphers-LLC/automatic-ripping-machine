@@ -39,7 +39,7 @@ def isolated_arm_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "COMPLETED_PATH": str(completed_dir),
         "MUSIC_PATH": str(music_dir),
         "ABCDE_CONFIG_FILE": str(config_dir / "abcde.conf"),
-        "APPRISE_CONFIG_FILE": str(config_dir / "apprise.yaml"),
+        "APPRISE": str(config_dir / "apprise.yaml"),
         "WEBSERVER_IP": "127.0.0.1",
         "WEBSERVER_PORT": 8080,
     }

@@ -23,7 +23,8 @@ def test_mainfeature_prefers_filesize_over_chapters(monkeypatch, tmp_path):
         db.create_all()
         app.config.update(TESTING=True, LOGIN_DISABLED=True)
         # Values from the District 9 disc in #1832
-        parent_job = Job("/dev/sr0")
+        parent_job = Job()
+        parent_job.devpath = "/dev/sr0"
         parent_job.job_id = job_id
         db.session.add(parent_job)
         db.session.flush()

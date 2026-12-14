@@ -34,7 +34,7 @@ from arm.ripper import (arm_ripper, identify, logger,  # noqa: E402
                         music_brainz, utils)
 from arm.ripper.ARMInfo import ARMInfo  # noqa E402
 from arm.core import constants  # noqa E402
-from arm.ui import app, db  # noqa E402
+import arm.db as arm_db  # noqa E402
 from arm.ui.settings import DriveUtils as drive_utils  # noqa E402
 
 job: Optional[Job] = None
@@ -144,7 +144,7 @@ def main():
             utils.scan_emby()
             # This shouldn't be needed. but to be safe
             job.status = JobState.SUCCESS.value
-            db.session.commit()
+            arm_db.get_session().commit()
         else:
             logging.critical("Music rip failed.  See previous errors.  Exiting. ")
             # Raise so __main__ marks the job as failed rather than successful.
@@ -232,10 +232,10 @@ def setup():
     logging.debug(f"drive_mode: {drive.drive_mode}")
     if drive.drive_mode == 'manual':
         job.manual_mode = True
-        db.session.commit()
+        arm_db.get_session().commit()
     else:
         job.manual_mode = False
-        db.session.commit()
+        arm_db.get_session().commit()
     utils.database_adder(config)
 
     try:
@@ -255,6 +255,7 @@ def run():
     """Set up and process one disc, then record how the job ended."""
     global job
     job = None
+    arm_db.init_db(f"sqlite:///{cfg.get_config()['DBFILE']}")
     try:
         setup()
         main()
@@ -301,7 +302,7 @@ def run():
                 job.job_length = f'{hours:d}:{minutes:02d}:{seconds:02d}'
             else:
                 job.job_length = "0:00:00"
-            db.session.commit()
+            arm_db.get_session().commit()
 
 
 if __name__ == "__main__":

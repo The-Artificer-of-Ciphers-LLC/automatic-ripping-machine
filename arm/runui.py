@@ -1,5 +1,6 @@
 # pylint: disable=wrong-import-position
 """Main run page for armui"""
+import logging
 import os
 import sys
 import signal
@@ -31,7 +32,7 @@ def handle_shutdown(signum, frame):
     """ARM handle SIGTERM/SIGINT for graceful shutdown"""
     global shutdown_requested
     shutdown_requested = True
-    app.logger.info("Received shutdown signal (%s). Shutting down ARM-UI.", signum)
+    logging.getLogger(__name__).info("Received shutdown signal (%s). Shutting down ARM-UI.", signum)
     sys.exit(0)
 
 

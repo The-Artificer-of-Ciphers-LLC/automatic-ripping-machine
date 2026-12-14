@@ -9,7 +9,6 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from platformdirs.macos import MacOS
 import yaml
 
 import arm.config.config_utils as config_utils
@@ -55,11 +54,16 @@ def default_config_paths(platform_name: str | None = None) -> ArmConfigPaths:
     target = (platform_name or sys.platform).lower()
     if target.startswith("darwin"):
         home = Path.home()
-        mac_dirs = MacOS("ARM")
-        config_dir = Path(mac_dirs.user_config_dir)
+        try:
+            from platformdirs.macos import MacOS
+            mac_dirs = MacOS("ARM")
+            config_dir = Path(mac_dirs.user_config_dir)
+            log_dir = Path(mac_dirs.user_log_dir)
+        except ImportError:
+            config_dir = home / "Library" / "Application Support" / "ARM"
+            log_dir = home / "Library" / "Logs" / "ARM"
         if "Application Support" not in str(config_dir):
             config_dir = home / "Library" / "Application Support" / "ARM"
-        log_dir = Path(mac_dirs.user_log_dir)
         movies_dir = home / "Movies" / "ARM"
         return ArmConfigPaths(
             config_dir=config_dir,

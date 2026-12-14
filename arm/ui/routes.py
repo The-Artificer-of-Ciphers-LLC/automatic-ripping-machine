@@ -16,7 +16,7 @@ from werkzeug.exceptions import HTTPException
 from flask import Flask, render_template, request, flash, \
     redirect, url_for, session   # noqa: F401
 from flask.logging import default_handler  # noqa: F401
-from flask_login import LoginManager, login_required, \
+from flask_login import login_required, \
     current_user, login_user, logout_user  # noqa: F401
 from sqlalchemy.exc import SQLAlchemyError
 
