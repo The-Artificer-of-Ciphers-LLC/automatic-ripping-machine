@@ -7,7 +7,6 @@ import subprocess
 import shutil
 import time
 import random
-import re
 from logging import Logger
 from pathlib import Path, PurePath
 from math import ceil
@@ -18,9 +17,8 @@ import requests
 import apprise
 import psutil
 
-from netifaces import interfaces, ifaddresses, AF_INET
-
 import arm.config.config as cfg
+from arm.core.utils import clean_for_filename, get_local_ip  # noqa: F401
 from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import db  # needs to be imported before models
 from arm.models.job import Job, JobState
@@ -763,30 +761,7 @@ def check_ip():
     """
     if cfg.arm_config['WEBSERVER_IP'] != 'x.x.x.x':
         return cfg.arm_config['WEBSERVER_IP']
-    # autodetect host IP address
-    ip_list = []
-    for interface in interfaces():
-        inet_links = ifaddresses(interface).get(AF_INET, [])
-        for link in inet_links:
-            ip_address = link['addr']
-            if ip_address != '127.0.0.1' and not ip_address.startswith('172'):
-                ip_list.append(ip_address)
-    if len(ip_list) > 0:
-        return ip_list[0]
-    return '127.0.0.1'
-
-
-def clean_for_filename(string):
-    """ Cleans up string for use in filename """
-    string = re.sub('\\[(.*?)]', '', string)
-    string = re.sub('\\s+', '-', string)
-    string = string.replace(' : ', ' - ')
-    string = string.replace(':', '-')
-    string = string.replace('&', 'and')
-    string = string.replace("\\", " - ")
-    string = string.replace(" ", " - ")
-    string = string.strip()
-    return re.sub('[^\\w.() -]', '', string)
+    return get_local_ip()
 
 
 def duplicate_run_check(dev_path):

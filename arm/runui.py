@@ -59,19 +59,8 @@ def get_host():
     host = cfg.arm_config['WEBSERVER_IP']
     # Check if auto ip address 'x.x.x.x' or if inside docker - set internal ip from host and use WEBSERVER_IP for notify
     if host == 'x.x.x.x' or is_docker():
-        # autodetect host IP address
-        from netifaces import interfaces, ifaddresses, AF_INET
-        ip_list = []
-        for interface in interfaces():
-            inet_links = ifaddresses(interface).get(AF_INET, [])
-            for link in inet_links:
-                ip = link['addr']
-                if ip != '127.0.0.1':
-                    ip_list.append(ip)
-        if len(ip_list) > 0:
-            host = ip_list[0]
-        else:
-            host = '127.0.0.1'
+        from arm.core.utils import get_local_ip
+        host = get_local_ip()
     return host
 
 

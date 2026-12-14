@@ -22,7 +22,7 @@ from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import db
 
 # flake8: noqa: W605
-from arm.ui import utils as ui_utils
+from arm.core import metadata
 
 
 def find_mount(devpath: str) -> Optional[str]:
@@ -356,12 +356,12 @@ def metadata_selector(job, title=None, year=None):
     search_results = None
     if cfg.arm_config['METADATA_PROVIDER'].lower() == "tmdb":
         logging.debug("provider tmdb")
-        search_results = ui_utils.tmdb_search(title, year)
+        search_results = metadata.tmdb_search(title, year)
         if search_results is not None:
             update_job(job, search_results)
     elif cfg.arm_config['METADATA_PROVIDER'].lower() == "omdb":
         logging.debug("provider omdb")
-        search_results = ui_utils.call_omdb_api(str(title), str(year))
+        search_results = metadata.call_omdb_api(str(title), str(year))
         if search_results is not None:
             update_job(job, search_results)
     else:
