@@ -8,21 +8,23 @@ import signal
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import arm.config.config as cfg  # noqa E402
-import arm.ui.routes  # noqa E402
 import arm.ui.settings.DriveUtils  # noqa E402
 import arm.ui.utils  # noqa E402
 
-from arm.ui import app  # noqa E402
+from arm.ui import app, create_app  # noqa E402
 
 shutdown_requested = False
 
 
-def startup():
+def startup(flask_app=None):
     """ARM UI Startup check on database config"""
-    db_update = arm.ui.utils.arm_db_check()
-    if db_update["db_current"]:
-        app.logger.info("Updating Optical Drives")
-        arm.ui.settings.DriveUtils.drives_update(startup=True)
+    target_app = flask_app or app
+    with target_app.app_context():
+        db_update = arm.ui.utils.arm_db_check()
+        if db_update["db_current"]:
+            arm.ui.utils.arm_db_cfg()
+            target_app.logger.info("Updating Optical Drives")
+            arm.ui.settings.DriveUtils.drives_update(startup=True)
 
 
 def handle_shutdown(signum, frame):
@@ -67,18 +69,19 @@ def get_host():
 # Start ARM using waitress, default number of threads is "4", set ARM count to "40"
 # Higher thread count to accommodate slow blocking processes when the UI is polling the ripper during ripping
 if __name__ == '__main__':
+    flask_app = create_app()
     host = get_host()
     port = cfg.arm_config['WEBSERVER_PORT']
-    app.logger.info("Starting ARM-UI on interface address - %s:%s", host, port)
+    flask_app.logger.info("Starting ARM-UI on interface address - %s:%s", host, port)
 
     # Run ARM Startup
-    startup()
+    startup(flask_app)
 
     from waitress import serve
 
     try:
-        serve(app, host=host, port=port, threads=40)
+        serve(flask_app, host=host, port=port, threads=40)
     except KeyboardInterrupt:
-        app.logger.info("Keyboard interrupt received, shutting down ARM-UI.")
+        flask_app.logger.info("Keyboard interrupt received, shutting down ARM-UI.")
     finally:
-        app.logger.info("ARM-UI shutdown complete.")
+        flask_app.logger.info("ARM-UI shutdown complete.")

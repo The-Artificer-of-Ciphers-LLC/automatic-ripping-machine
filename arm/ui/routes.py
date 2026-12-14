@@ -24,23 +24,12 @@ import arm.ui.utils as ui_utils
 from arm.ui import app, db, constants
 from arm.models.job import Job
 from arm.models.system_info import SystemInfo
-from arm.models.user import User
 import arm.config.config as cfg
 from arm.ui.forms import DBUpdate
 from arm.ui.settings.ServerUtil import ServerUtil
 from arm.ui.settings.settings import check_hw_transcode_support
 
-# This attaches the armui_cfg globally to let the users use any bootswatch skin from cdn
-armui_cfg = ui_utils.arm_db_cfg()
 
-# Define the Flask login manager
-login_manager = LoginManager()
-login_manager.init_app(app)
-
-
-@app.route('/')
-@app.route('/index.html')
-@app.route('/index')
 def home():
     """
     The main homepage showing current rips and server stats
@@ -89,7 +78,6 @@ def home():
                            arm_path=arm_path, media_path=media_path, stats=stats)
 
 
-@app.route('/error')
 def was_error(error):
     """
     Catch all error page
@@ -98,7 +86,6 @@ def was_error(error):
     return render_template(constants.ERROR_PAGE, title='error', error=error)
 
 
-@app.errorhandler(Exception)
 def handle_exception(sent_error):
     """
     Exception handler - This breaks all the normal debug functions \n
@@ -123,7 +110,6 @@ def handle_exception(sent_error):
     return render_template(constants.ERROR_PAGE, error=sent_error), 500
 
 
-@app.route('/setup')
 def setup():
     """
     This is the initial setup page for fresh installs
@@ -175,25 +161,11 @@ def setup():
         return redirect(constants.HOME_PAGE)
 
 
-@login_manager.user_loader
-def load_user(user_id):
-    """
-    Logged in check
-    :param user_id:
-    :return:
-    """
-    try:
-        return User.query.get(int(user_id))
-    except SQLAlchemyError as e:
-        app.logger.error("Error getting user")
-        app.logger.error(f"ERROR: {e}")
-        return None
-
-
-@login_manager.unauthorized_handler
-def unauthorized():
-    """
-    User isn't authorised to view the page
-    :return: Page redirect
-    """
-    return redirect('/login')
+def register_routes(flask_app: Flask) -> None:
+    """Register main application routes and error handlers on ``flask_app``."""
+    flask_app.add_url_rule('/', view_func=home)
+    flask_app.add_url_rule('/index.html', view_func=home)
+    flask_app.add_url_rule('/index', view_func=home)
+    flask_app.add_url_rule('/error', view_func=was_error)
+    flask_app.add_url_rule('/setup', view_func=setup)
+    flask_app.register_error_handler(Exception, handle_exception)

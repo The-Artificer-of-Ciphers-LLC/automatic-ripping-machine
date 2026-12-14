@@ -18,9 +18,6 @@ route_history = Blueprint('route_history', __name__,
                           template_folder='templates',
                           static_folder='../static')
 
-# This attaches the armui_cfg globally to let the users use any bootswatch skin from cdn
-armui_cfg = ui_utils.arm_db_cfg()
-
 
 @route_history.route('/history')
 @login_required
@@ -34,14 +31,14 @@ def history():
     page = request.args.get('page', 1, type=int)
     view = get_view_options(request.args, armui_cfg.database_limit)
     if os.path.isfile(cfg.arm_config['DBFILE']):
-        query = Job.query
+        query = db.select(Job)
         if view['status'] != 'all':
             query = query.filter(Job.status == view['status'])
         if view['order'] == 'oldest':
             query = query.order_by(Job.job_id)
         else:
             query = query.order_by(db.desc(Job.job_id))
-        jobs = query.paginate(page=page, per_page=view['per_page'], error_out=False)
+        jobs = db.paginate(query, page=page, per_page=view['per_page'], error_out=False)
     else:
         app.logger.error('ERROR: /history database file doesnt exist')
         jobs = {}

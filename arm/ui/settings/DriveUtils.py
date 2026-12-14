@@ -11,7 +11,10 @@ Ripper Utils
 import dataclasses
 import logging
 import re
-import pyudev
+try:
+    import pyudev
+except ImportError:
+    pyudev = None
 
 from arm.models import SystemDrives
 from arm.ui import app, db
@@ -178,6 +181,8 @@ def drives_search():
 
     In a container environment, falls back to treating /dev/sr* as optical drives.
     """
+    if pyudev is None:
+        return
     context = pyudev.Context()
     for device in context.list_devices(subsystem="block"):
         try:

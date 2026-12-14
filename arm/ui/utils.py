@@ -152,7 +152,7 @@ def arm_db_get():
     """
     alembic_db = AlembicVersion()
     db_revision = alembic_db.query.first()
-    app.logger.debug(f"Database Head is: {db_revision.version_num}")
+    app.logger.debug(f"Database Head is: {db_revision.version_num if db_revision else None}")
     return db_revision
 
 
@@ -173,7 +173,7 @@ def arm_db_check():
         db_exists = True
         # Get the database alembic version
         db_revision = arm_db_get()
-        if db_revision.version_num == head_revision:
+        if db_revision is not None and db_revision.version_num == head_revision:
             db_current = True
             app.logger.debug(
                 f"Database is current. Head: {head_revision}" +
@@ -182,7 +182,7 @@ def arm_db_check():
             db_current = False
             app.logger.info(
                 "Database is not current, update required." +
-                f" Head: {head_revision} DB: {db_revision.version_num}")
+                f" Head: {head_revision} DB: {db_revision.version_num if db_revision else None}")
     else:
         db_exists = False
         db_current = False
@@ -574,8 +574,8 @@ def fix_permissions(j_id):
     # Build return json dict
     return_json = {"success": False, "mode": "fixperms", "folder": str(directory_to_traverse), "path": str(job.path)}
     # Set defaults as fail-safe
-    uid = 1000
-    gid = 1000
+    uid = os.getuid() if hasattr(os, "getuid") else 1000
+    gid = os.getgid() if hasattr(os, "getgid") else 1000
     try:
         corrected_chmod_value = int(str(job.config.CHMOD_VALUE), 8)
         app.logger.info(f"Setting permissions to: {job.config.CHMOD_VALUE} on: {directory_to_traverse}")
@@ -761,7 +761,7 @@ def get_processor_name():
     if platform.system() == "Windows":
         cpu_info = platform.processor()
     elif platform.system() == "Darwin":
-        cpu_info = subprocess.check_output(['/usr/sbin/sysctl', "-n", "machdep.cpu.brand_string"]).strip()
+        cpu_info = subprocess.check_output(['/usr/sbin/sysctl', "-n", "machdep.cpu.brand_string"]).strip().decode()
     elif platform.system() == "Linux":
         command = "cat /proc/cpuinfo"
         fulldump = str(subprocess.check_output(command, shell=True).strip())

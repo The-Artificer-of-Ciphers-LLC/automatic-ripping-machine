@@ -42,6 +42,10 @@ class ServerUtil():
         app.logger.debug(f"Server CPU Util: {self.cpu_util}")
 
     def get_cpu_temp(self):
+        if not hasattr(psutil, "sensors_temperatures"):
+            self.cpu_temp = 0
+            app.logger.debug(f"Server CPU Temp:  {self.cpu_temp}")
+            return
         try:
             temps = psutil.sensors_temperatures()
             app.logger.debug(f"cpu_temp: {temps}")
@@ -69,7 +73,7 @@ class ServerUtil():
             # cpu temperature - unknown devices
             else:
                 self.cpu_temp = 0
-        except EnvironmentError:
+        except (AttributeError, EnvironmentError):
             self.cpu_temp = 0
         app.logger.debug(f"Server CPU Temp:  {self.cpu_temp}")
 
