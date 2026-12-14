@@ -402,7 +402,10 @@ def handbrake_mkv(srcpath, basepath, logfile, job):
     hb_args, hb_preset = correct_hb_settings(job, is_uhd=is_uhd)
 
     reporter = JobProgressReporter(getattr(job, "job_id", None))
-    mkv_files = os.listdir(srcpath)
+    mkv_files = [
+        name for name in sorted(os.listdir(srcpath))
+        if not name.startswith(".") and os.path.isfile(os.path.join(srcpath, name))
+    ]
     total_files = len(mkv_files)
 
     # This will fail if the directory raw gets deleted

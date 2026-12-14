@@ -109,9 +109,9 @@ def test_cli_init_macos_creates_config_apprise_db_and_scans(tmp_path, monkeypatc
     assert scanned == [True]
 
     loaded = arm_cfg.load_config(arm_yaml)
-    assert loaded["HB_PRESET_DVD"] == "H.265 Apple VideoToolbox 1080p60"
-    assert loaded["HB_PRESET_BD"] == "H.265 Apple VideoToolbox 1080p60"
-    assert loaded["HB_PRESET_UHD"] == "H.265 Apple VideoToolbox 2160p60 4K"
+    assert loaded["HB_PRESET_DVD"] == "H.265 Apple VideoToolbox 1080p"
+    assert loaded["HB_PRESET_BD"] == "H.265 Apple VideoToolbox 1080p"
+    assert loaded["HB_PRESET_UHD"] == "H.265 Apple VideoToolbox 2160p 4K"
     assert loaded["FFMPEG_CLI"] == "ffmpeg"
     assert loaded["FFMPEG_LOCAL"] == "ffmpeg"
     assert loaded["WEBSERVER_IP"] == "127.0.0.1"

@@ -200,6 +200,9 @@ def _drive_serial_key(drive: OpticalDriveInfo) -> str:
 
 def _apply_drive_info(db_drive: SystemDrives, drive: OpticalDriveInfo, serial_id: str) -> None:
     """Copy fields from OpticalDriveInfo onto a SystemDrives row."""
+    new_mount = (drive.devpath or "")[:100]
+    if db_drive.mount and db_drive.mount != new_mount:
+        db_drive.mdisc = None
     db_drive.serial_id = serial_id[:100]
     db_drive.maker = (drive.maker or "")[:25]
     db_drive.model = (drive.model or "")[:50]
@@ -208,10 +211,10 @@ def _apply_drive_info(db_drive: SystemDrives, drive: OpticalDriveInfo, serial_id
     db_drive.read_cd = bool(drive.read_cd)
     db_drive.read_dvd = bool(drive.read_dvd)
     db_drive.read_bd = bool(drive.read_bd)
-    db_drive.mount = (drive.devpath or "")[:100]
+    db_drive.mount = new_mount
     db_drive.firmware = (drive.firmware or "")[:10]
     db_drive.location = (drive.location or "")[:255]
-    if drive.mdisc is not None:
+    if drive.mdisc is not None and not isinstance(drive.mdisc, bool):
         db_drive.mdisc = int(drive.mdisc)
     db_drive.stale = False
 
@@ -446,7 +449,10 @@ class ArmService:
                 devpath = str(drive_id_or_devpath)
                 drive = session.query(SystemDrives).filter_by(mount=devpath).first()
 
-            ok = bool(get_platform().eject(devpath, mode=mode))
+            try:
+                ok = bool(get_platform().eject(devpath, mode=mode))
+            except (ValueError, OSError):
+                return False
             if ok and drive is not None:
                 drive.release_current_job()
             return ok

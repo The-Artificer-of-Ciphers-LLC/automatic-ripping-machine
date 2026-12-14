@@ -98,7 +98,7 @@ class LinuxPlatform:
                         read_bd=_udev_bool(props.get("ID_CDROM_BD")),
                         firmware=props.get("ID_REVISION") or "",
                         location=props.get("ID_PATH") or "",
-                        mdisc=False,
+                        mdisc=None,
                         serial_id=props.get("ID_SERIAL") or "",
                     )
                 )

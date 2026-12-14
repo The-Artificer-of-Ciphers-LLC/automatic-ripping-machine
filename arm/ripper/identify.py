@@ -200,7 +200,7 @@ def identify_dvd(job):
         job.crc_id = str(crc64)
         urlstring = f"https://1337server.pythonanywhere.com/api/v1/?mode=s&crc64={crc64}"
         logging.debug(urlstring)
-        dvd_info_xml = urllib.request.urlopen(urlstring).read()
+        dvd_info_xml = urllib.request.urlopen(urlstring, timeout=30).read()
         arm_api_json = json.loads(dvd_info_xml)
         logging.debug(f"dvd xml - {arm_api_json}")
         logging.debug(f"results = {arm_api_json['results']}")
@@ -251,7 +251,12 @@ def identify_dvd(job):
 
     # Track 99 detection
     # -Oy means output a python dict
-    output = arm_subprocess(["lsdvd", "-Oy", job.devpath])
+    lsdvd_target = (
+        job.mountpoint
+        if sys.platform == "darwin" and job.mountpoint and os.path.isdir(job.mountpoint)
+        else job.devpath
+    )
+    output = arm_subprocess(["lsdvd", "-Oy", lsdvd_target])
     if output:
         try:
             # literal_eval only accepts literals so we have to adjust the output slightly
@@ -356,7 +361,7 @@ def metadata_selector(job, title=None, year=None):
             update_job(job, search_results)
     elif cfg.arm_config['METADATA_PROVIDER'].lower() == "omdb":
         logging.debug("provider omdb")
-        search_results = metadata.call_omdb_api(str(title), str(year))
+        search_results = metadata.call_omdb_api(str(title), str(year) if year else None)
         if search_results is not None:
             update_job(job, search_results)
     else:

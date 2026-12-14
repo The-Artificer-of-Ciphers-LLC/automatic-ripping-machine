@@ -157,6 +157,8 @@ def _apply_darwin_defaults(merged: dict[str, Any], paths: ArmConfigPaths) -> Non
     merged["LOGPATH"] = f"{paths.log_dir}{os.sep}"
     merged["DBFILE"] = str(paths.db_file)
     merged["INSTALLPATH"] = f"{_REPO_ROOT}{os.sep}"
+    if not merged.get("AUDIO_RIPPER") or merged.get("AUDIO_RIPPER") == "abcde":
+        merged["AUDIO_RIPPER"] = "native"
 
 
 def load_config(config_path: str | Path | None = None) -> dict[str, Any]:

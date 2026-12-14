@@ -3,7 +3,9 @@ from __future__ import annotations
 import enum
 import logging
 import os
+import shlex
 import subprocess
+import sys
 import time
 from datetime import datetime as dt
 
@@ -181,7 +183,8 @@ class Job(Base):
 
         if self.disctype == "dvd" and not self.label and devpath:
             logging.info("No disk label Available. Trying lsdvd")
-            command = f"lsdvd {devpath} | grep 'Disc Title' | cut -d ' ' -f 3-"
+            lsdvd_target = self.mountpoint if sys.platform == "darwin" and self.mountpoint else devpath
+            command = f"lsdvd {shlex.quote(str(lsdvd_target))} | grep 'Disc Title' | cut -d ' ' -f 3-"
             lsdvdlbl = str(subprocess.check_output(command, shell=True).strip(), 'utf-8')
             self.label = lsdvdlbl
 

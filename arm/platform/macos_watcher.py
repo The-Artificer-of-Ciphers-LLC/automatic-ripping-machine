@@ -156,7 +156,12 @@ def watch_drives_diskarbitration(
         desc = DA.DADiskCopyDescription(disk_ref)
         bsd_name = str(desc.get(DA.kDADiskDescriptionMediaBSDNameKey) or "") if desc else ""
         if not bsd_name and hasattr(DA, "DADiskGetBSDName"):
-            bsd_name = str(DA.DADiskGetBSDName(disk_ref) or "")
+            raw_bsd = DA.DADiskGetBSDName(disk_ref)
+            bsd_name = (
+                raw_bsd.decode("utf-8", errors="replace")
+                if isinstance(raw_bsd, (bytes, bytearray))
+                else str(raw_bsd or "")
+            )
         if not bsd_name:
             return
         if desc and not _is_optical_disk(DA, disk_ref, desc):

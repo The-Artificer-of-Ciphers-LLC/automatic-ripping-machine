@@ -475,8 +475,8 @@ def test_macos_empty_tray_status_and_eject_use_drutil_drive_index(monkeypatch):
     assert plat.eject("drutil:1", mode="toggle") is True
     assert cmds == [
         ["drutil", "-drive", "1", "status"],
-        ["drutil", "-drive", "1", "tray", "eject"],
+        ["drutil", "-drive", "1", "tray", "open"],
         ["drutil", "-drive", "1", "tray", "close"],
         ["drutil", "-drive", "1", "status"],
-        ["drutil", "-drive", "1", "tray", "eject"],
+        ["drutil", "-drive", "1", "tray", "open"],
     ]

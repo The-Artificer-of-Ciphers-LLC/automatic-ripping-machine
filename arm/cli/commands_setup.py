@@ -20,9 +20,9 @@ import arm.db as arm_db
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _MACOS_INIT_OVERRIDES: dict[str, str] = {
-    "HB_PRESET_DVD": "H.265 Apple VideoToolbox 1080p60",
-    "HB_PRESET_BD": "H.265 Apple VideoToolbox 1080p60",
-    "HB_PRESET_UHD": "H.265 Apple VideoToolbox 2160p60 4K",
+    "HB_PRESET_DVD": "H.265 Apple VideoToolbox 1080p",
+    "HB_PRESET_BD": "H.265 Apple VideoToolbox 1080p",
+    "HB_PRESET_UHD": "H.265 Apple VideoToolbox 2160p 4K",
     "FFMPEG_CLI": "ffmpeg",
     "FFMPEG_LOCAL": "ffmpeg",
     "WEBSERVER_IP": "127.0.0.1",
@@ -135,6 +135,9 @@ def init_cmd(media_dir: Path | None, non_interactive: bool) -> None:
     cfg["APPRISE"] = str(apprise_yaml)
     if sys.platform == "darwin":
         cfg.update(_MACOS_INIT_OVERRIDES)
+        install_path = str(cfg.get("INSTALLPATH") or "").strip()
+        if not install_path or not Path(install_path).is_dir():
+            cfg["INSTALLPATH"] = f"{_REPO_ROOT}{os.sep}"
 
     arm_cfg.write_arm_config(cfg, arm_yaml)
     arm_cfg.reload_config(arm_yaml)

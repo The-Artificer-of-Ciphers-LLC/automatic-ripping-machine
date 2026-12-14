@@ -66,18 +66,18 @@ ARM uses three preset keys in `arm.yaml` to select HandBrake presets by disc typ
 
 | Key | Disc Type | Default Set by `arm init` on macOS |
 |---|---|---|
-| `HB_PRESET_DVD` | DVD | `H.265 Apple VideoToolbox 1080p60` |
-| `HB_PRESET_BD` | Blu-ray (1080p) | `H.265 Apple VideoToolbox 1080p60` |
-| `HB_PRESET_UHD` | 4K / UHD Blu-ray (2160p) | `H.265 Apple VideoToolbox 2160p60 4K` |
+| `HB_PRESET_DVD` | DVD | `H.265 Apple VideoToolbox 1080p` |
+| `HB_PRESET_BD` | Blu-ray (1080p) | `H.265 Apple VideoToolbox 1080p` |
+| `HB_PRESET_UHD` | 4K / UHD Blu-ray (2160p) | `H.265 Apple VideoToolbox 2160p 4K` |
 
 When `arm init` runs on macOS, it writes those VideoToolbox presets into `~/Library/Application Support/ARM/arm.yaml`. For UHD Blu-rays, if `HB_PRESET_UHD` is unset or empty, ARM falls back to `HB_PRESET_BD`.
 
 You can update presets at any time via the CLI or by editing `arm.yaml`:
 
 ```bash
-arm config set HB_PRESET_DVD "H.265 Apple VideoToolbox 1080p60"
-arm config set HB_PRESET_BD "H.265 Apple VideoToolbox 1080p60"
-arm config set HB_PRESET_UHD "H.265 Apple VideoToolbox 2160p60 4K"
+arm config set HB_PRESET_DVD "H.265 Apple VideoToolbox 1080p"
+arm config set HB_PRESET_BD "H.265 Apple VideoToolbox 1080p"
+arm config set HB_PRESET_UHD "H.265 Apple VideoToolbox 2160p 4K"
 ```
 
 ---

@@ -1,20 +1,56 @@
 #!/usr/bin/env python3
 """Module to connect to A.R.M to MusicBrainz API"""
 
+import ctypes.util
 import logging
+from pathlib import Path
 import re
 import socket
+import sys
 from contextlib import contextmanager
 import musicbrainzngs as mb
 import werkzeug
-try:
-    from discid import read, Disc
-except (ImportError, OSError):
-    read = None  # type: ignore[assignment]
-    Disc = None  # type: ignore[assignment,misc]
 
 import arm.config.config as cfg
 from arm.ripper import utils as u
+
+
+def _import_discid():
+    """Import ``discid`` with a Homebrew/local libdiscid fallback on macOS."""
+    if sys.platform != "darwin":
+        from discid import Disc, DiscError, read
+        return read, Disc, DiscError
+
+    orig_find = ctypes.util.find_library
+
+    def _find_with_homebrew(name: str):
+        found = orig_find(name)
+        if found or name != "discid":
+            return found
+        for candidate in (
+            "/opt/homebrew/lib/libdiscid.0.dylib",
+            "/opt/homebrew/lib/libdiscid.dylib",
+            "/usr/local/lib/libdiscid.0.dylib",
+            "/usr/local/lib/libdiscid.dylib",
+        ):
+            if Path(candidate).is_file():
+                return candidate
+        return None
+
+    ctypes.util.find_library = _find_with_homebrew
+    try:
+        from discid import Disc, DiscError, read
+        return read, Disc, DiscError
+    finally:
+        ctypes.util.find_library = orig_find
+
+
+try:
+    read, Disc, DiscError = _import_discid()
+except (ImportError, OSError):
+    read = None  # type: ignore[assignment]
+    Disc = None  # type: ignore[assignment,misc]
+    DiscError = OSError  # type: ignore[assignment,misc]
 
 
 werkzeug.cached_property = werkzeug.utils.cached_property
@@ -48,10 +84,14 @@ def main(disc):
     to identify the music disc. The label of the disc is returned
     or "".
     """
-    discid = get_disc_id(disc)
-    if cfg.arm_config['GET_AUDIO_TITLE'] == 'musicbrainz':
-        return music_brainz(discid, disc)
-    return ""
+    if cfg.arm_config.get('GET_AUDIO_TITLE') != 'musicbrainz':
+        return ""
+    try:
+        discid = get_disc_id(disc)
+    except (RuntimeError, OSError, DiscError) as exc:
+        logging.warning(f"Audio CD discid lookup skipped ({exc}); continuing without MusicBrainz metadata.")
+        return ""
+    return music_brainz(discid, disc)
 
 
 def get_disc_id(disc):
@@ -63,7 +103,14 @@ def get_disc_id(disc):
     """
     if read is None:
         raise RuntimeError("libdiscid is not available on this system")
-    return read(disc.devpath)
+    devpath = disc.devpath
+    if sys.platform == "darwin":
+        from arm.platform.macos import normalize_device_path
+        try:
+            _, devpath = normalize_device_path(devpath)
+        except ValueError:
+            pass
+    return read(devpath)
 
 
 def music_brainz(discid: str, job) -> str:

@@ -6,6 +6,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -205,7 +206,13 @@ def tag_audio_file(
 
 def _rip_wavs(devpath: str, work_dir: Path, log_path: Path) -> list[Path]:
     """Run ``cd-paranoia -B`` in ``work_dir`` and return sorted WAV paths."""
-    cmd = ["cd-paranoia", "-B", "-d", str(devpath)]
+    if shutil.which("cd-paranoia"):
+        paranoia_bin = "cd-paranoia"
+    elif shutil.which("cdparanoia"):
+        paranoia_bin = "cdparanoia"
+    else:
+        paranoia_bin = "cd-paranoia"
+    cmd = [paranoia_bin, "-B", "-d", str(devpath)]
     logging.debug("Running cd-paranoia: %s", cmd)
     with open(log_path, "a", encoding="utf-8") as log_fh:
         res = subprocess.run(cmd, cwd=work_dir, stdout=log_fh, stderr=subprocess.STDOUT, check=False)
@@ -275,7 +282,14 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
 
     try:
         get_platform().unmount_for_raw_access(job.devpath, force=True)
-        wav_files = _rip_wavs(job.devpath, work_dir, log_path)
+        rip_dev = job.devpath
+        if sys.platform == "darwin":
+            from arm.platform.macos import normalize_device_path
+            try:
+                _, rip_dev = normalize_device_path(job.devpath)
+            except ValueError:
+                pass
+        wav_files = _rip_wavs(rip_dev, work_dir, log_path)
 
         artist, album, year, track_titles = _extract_metadata(job)
         dest_dir = sanitize_album_dir(completed_base / "music", artist=artist, album=album)

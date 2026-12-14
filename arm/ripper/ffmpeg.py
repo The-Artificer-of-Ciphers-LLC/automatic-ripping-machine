@@ -422,7 +422,9 @@ def ffmpeg_mkv(src_path, base_path, job):
     db.session.commit()
 
     # This will fail if the directory raw gets deleted
-    for files in os.listdir(src_path):
+    for files in sorted(os.listdir(src_path)):
+        if files.startswith(".") or not os.path.isfile(os.path.join(src_path, files)):
+            continue
         src_files_path = os.path.join(src_path, files)
         dest_file = os.path.splitext(files)[0]
         # MakeMKV always saves in mkv we need to update the db with the new filename
@@ -478,6 +480,8 @@ def run_transcode_cmd(src_file, out_file, job, ff_pre_args="", ff_post_args=""):
     """
     if not ff_pre_args or not ff_post_args:
         ff_pre_args, ff_post_args = correct_ffmpeg_settings(job)
+    ff_pre_args = ff_pre_args or ""
+    ff_post_args = ff_post_args or ""
 
     # Get the total duration of the source file using ffprobe for progress calculation (in microseconds)
     total_duration = 0

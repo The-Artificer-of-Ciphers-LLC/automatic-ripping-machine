@@ -9,6 +9,7 @@ import threading
 from typing import Any
 
 import click
+import psutil
 
 from arm.config.config import default_config_paths
 from arm.core.locks import DriveLockedError, acquire_drive_lock
@@ -34,8 +35,13 @@ def _is_drive_busy(svc: ArmService, devpath: str, lock_dir: Path) -> bool:
 
     for drive in svc.list_drives():
         drive_dev = drive.get("devpath") or drive.get("mount")
-        if drive_dev == devpath and drive.get("processing"):
-            return True
+        if drive_dev != devpath or not drive.get("processing"):
+            continue
+        current_job = drive.get("current_job") or {}
+        pid = current_job.get("pid")
+        if pid is not None and not psutil.pid_exists(int(pid)):
+            continue
+        return True
     return False
 
 
@@ -109,7 +115,7 @@ def watch_cmd(poll: bool, with_web: bool) -> None:
         for event in events:
             if stop_event.is_set():
                 break
-            if event.event_type != "inserted":
+            if event.event_type not in ("inserted", "add", "change"):
                 continue
             if _is_drive_busy(svc, event.devpath, lock_dir):
                 click.echo(f"Skipping {event.devpath}: drive is already busy.")

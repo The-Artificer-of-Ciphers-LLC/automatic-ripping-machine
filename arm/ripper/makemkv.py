@@ -653,7 +653,7 @@ def makemkv_backup(job, rawpath):
     )
     cmd += [
         f"--minlength={job.config.MINLENGTH}",
-        f"--progress={progress_log(job)}",
+        "--progress=-same",
         disc_arg,
         rawpath,
     ]
@@ -731,7 +731,7 @@ def makemkv_mkv(job, rawpath):
         ]
         cmd += shlex.split(job.config.MKV_ARGS)
         cmd += [
-            f"--progress={progress_log(job)}",
+            "--progress=-same",
             get_platform().resolve_makemkv_disc_arg(job.devpath),
             "all",
             rawpath,
@@ -832,7 +832,7 @@ def rip_mainfeature(job, track, rawpath):
     ]
     cmd += shlex.split(job.config.MKV_ARGS)
     cmd += [
-        f"--progress={progress_log(job)}",
+        "--progress=-same",
         get_platform().resolve_makemkv_disc_arg(job.devpath),
         track.track_number,
         rawpath,
@@ -892,7 +892,7 @@ def process_single_tracks(job, rawpath, mode: str):
         cmd += shlex.split(job.config.MKV_ARGS)
         cmd += [
             f"--minlength={job.config.MINLENGTH}",
-            f"--progress={logfile_base}",
+            "--progress=-same",
             get_platform().resolve_makemkv_disc_arg(job.devpath),
             track.track_number,
             rawpath,
@@ -1020,7 +1020,7 @@ def progress_log(job):
     """
     logfile = os.path.join(job.config.LOGPATH, "progress", f"{job.job_id:d}.log")
     logging.debug(f"logging progress to '{logfile}'")
-    return shlex.quote(logfile)
+    return logfile
 
 
 class TrackInfoProcessor:

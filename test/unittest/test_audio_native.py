@@ -59,7 +59,7 @@ def test_rip_audio_native_full_pipeline_flac(tmp_path, monkeypatch):
         exe = cmd[0]
         if exe == "cd-paranoia":
             assert "-B" in cmd
-            assert "/dev/disk4" in cmd
+            assert ("/dev/rdisk4" in cmd) or ("/dev/disk4" in cmd)
             (Path(cwd) / "track01.cdda.wav").write_bytes(b"RIFF0001")
             (Path(cwd) / "track02.cdda.wav").write_bytes(b"RIFF0002")
             return subprocess.CompletedProcess(cmd, 0)

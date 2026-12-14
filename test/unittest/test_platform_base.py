@@ -106,7 +106,7 @@ def test_platform_dataclasses_fields_and_defaults():
     assert drive.read_cd is False
     assert drive.read_dvd is False
     assert drive.read_bd is False
-    assert drive.mdisc is False
+    assert drive.mdisc is None
 
     assert [f.name for f in fields(DiscInfo)] == [
         "devpath",

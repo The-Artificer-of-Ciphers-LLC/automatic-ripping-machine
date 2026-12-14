@@ -42,6 +42,7 @@ def build_launchagent_plist(
         "ProgramArguments": args,
         "EnvironmentVariables": {
             "PATH": _DEFAULT_PATH,
+            "DYLD_FALLBACK_LIBRARY_PATH": "/opt/homebrew/lib:/usr/local/lib",
             "PYTHONUNBUFFERED": "1",
         },
         "RunAtLoad": True,

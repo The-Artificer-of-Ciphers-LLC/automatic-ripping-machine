@@ -100,6 +100,8 @@ def check_fstab():
 
     # todo: remove this from the ripper and add into the ARM UI with a warning
     """
+    if not sys.platform.startswith("linux"):
+        return
     logging.info("Checking for fstab entry.")
     try:
         with open('/etc/fstab', 'r') as fstab:
@@ -138,8 +140,11 @@ def main():
 
     # Type: Music
     elif job.disctype == "music":
-        # Try to recheck music disc for auto ident
-        music_brainz.main(job)
+        # Only query MusicBrainz again if identify() did not already populate title/tracks
+        tracks = getattr(job, "tracks", None)
+        has_tracks = tracks is not None and (tracks.count() > 0 if hasattr(tracks, "count") else bool(tracks))
+        if not getattr(job, "hasnicetitle", False) and not has_tracks:
+            music_brainz.main(job)
         if utils.rip_music(job, log_file):
             utils.notify(job, constants.NOTIFY_TITLE, f"Music CD: {job.title} {constants.PROCESS_COMPLETE}")
             utils.scan_emby()
@@ -218,7 +223,15 @@ def setup():
     arm_log = logger.create_early_logger(syslog=args.syslog)
     # Make sure all directories are fully setup
     utils.arm_setup(arm_log)
-    drive = SystemDrives.query.filter_by(mount=devpath).one()  # unique mounts
+    from sqlalchemy.exc import NoResultFound
+    try:
+        drive = SystemDrives.query.filter_by(mount=devpath).one()  # unique mounts
+    except NoResultFound:
+        from arm.core.service import ArmService
+        ArmService().scan_drives()
+        drive = SystemDrives.query.filter_by(mount=devpath).first()
+        if drive is None:
+            raise utils.RipperException(f"No optical drive registered for device [{devpath}].")
 
     # With some drives and some disks, there is a race condition between creating the Job()
     # below and the drive being ready, so give it a chance to get ready (observed with LG SP80NB80)
@@ -246,6 +259,8 @@ def setup():
     job.arm_version = arminfo.arm_version
     arminfo.get_values()
 
+    # Clean up any stale/zombie jobs before checking for duplicate active runs
+    utils.clean_old_jobs()
     # Sometimes drives trigger twice this stops multi runs from 1 udev trigger
     utils.duplicate_run_check(devpath)
 
@@ -276,8 +291,6 @@ def setup():
         logging.error(error, exc_info=True)
 
     logging.info(f"Job: {job.label}")  # This will sometimes be none
-    # Check for zombie jobs and update status to 'failed'
-    utils.clean_old_jobs()
     # Log all params/attribs from the drive
     log_udev_params(devpath)
 
@@ -328,16 +341,21 @@ def run():
         finally:
             _drive_lock_stack = None
             if job:
-                job.eject()  # each job stores its eject status, so it is safe to call.
-                job.stop_time = datetime.datetime.now()
-                if job.start_time:
-                    job_length = job.stop_time - job.start_time
-                    minutes, seconds = divmod(job_length.seconds + job_length.days * 86400, 60)
-                    hours, minutes = divmod(minutes, 60)
-                    job.job_length = f'{hours:d}:{minutes:02d}:{seconds:02d}'
-                else:
-                    job.job_length = "0:00:00"
-                arm_db.get_session().commit()
+                session = arm_db.get_session()
+                try:
+                    job.eject()  # each job stores its eject status, so it is safe to call.
+                    job.stop_time = datetime.datetime.now()
+                    if job.start_time:
+                        job_length = job.stop_time - job.start_time
+                        minutes, seconds = divmod(job_length.seconds + job_length.days * 86400, 60)
+                        hours, minutes = divmod(minutes, 60)
+                        job.job_length = f'{hours:d}:{minutes:02d}:{seconds:02d}'
+                    else:
+                        job.job_length = "0:00:00"
+                    session.commit()
+                except Exception:
+                    session.rollback()
+                    raise
 
 
 if __name__ == "__main__":

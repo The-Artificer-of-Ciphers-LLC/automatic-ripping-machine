@@ -96,7 +96,9 @@ def clean_up_logs(logpath, loglife):
 
 
 def _create_file_handler(filename):
-    file_handler = logging.FileHandler(os.path.join(cfg.arm_config["LOGPATH"], filename))
+    log_dir = cfg.arm_config["LOGPATH"]
+    os.makedirs(log_dir, exist_ok=True)
+    file_handler = logging.FileHandler(os.path.join(log_dir, filename))
     file_handler.setFormatter(long_formatter)
     return file_handler
 

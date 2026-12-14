@@ -489,6 +489,8 @@ class MacOSPlatform:
         block_dev, _ = normalize_device_path(devpath)
         cmd = ["diskutil", "unmountDisk", "force", block_dev] if force else ["diskutil", "unmountDisk", block_dev]
         res = subprocess.run(cmd, capture_output=True, check=False)
+        if getattr(res, "returncode", 0) != 0 and not force:
+            res = subprocess.run(["diskutil", "unmountDisk", "force", block_dev], capture_output=True, check=False)
         if getattr(res, "returncode", 0) != 0:
             logging.warning("diskutil unmountDisk failed for %s", block_dev)
 
@@ -503,7 +505,9 @@ class MacOSPlatform:
                 "tray",
             ]
             if mode == "toggle":
-                action = "close" if self.get_tray_status(devpath) == CDS.TRAY_OPEN else "eject"
+                action = "close" if self.get_tray_status(devpath) == CDS.TRAY_OPEN else "open"
+            elif mode == "eject":
+                action = "open"
             else:
                 action = mode
             res = subprocess.run(prefix + [action], capture_output=True, check=False)

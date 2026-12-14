@@ -35,7 +35,7 @@ class OpticalDriveInfo:
     read_bd: bool = False
     firmware: str = ""
     location: str = ""
-    mdisc: bool = False
+    mdisc: Optional[int] = None
     serial_id: str = ""
 
 

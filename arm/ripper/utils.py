@@ -382,12 +382,12 @@ def scan_emby():
         logging.info("Sending Emby library scan request")
         url = f"http://{cfg.arm_config['EMBY_SERVER']}:{cfg.arm_config['EMBY_PORT']}/Library/Refresh?api_key={cfg.arm_config['EMBY_API_KEY']}"  # noqa: E501
         try:
-            req = requests.post(url)
+            req = requests.post(url, timeout=30)
             if req.status_code > 299:
                 req.raise_for_status()
             logging.info("Emby Library Scan request successful")
-        except requests.exceptions.HTTPError:
-            logging.error(f"Emby Library Scan request failed with status code: {req.status_code}")
+        except requests.RequestException as err:
+            logging.error(f"Emby Library Scan request failed: {err}")
     else:
         logging.info("EMBY_REFRESH config parameter is false.  Skipping emby scan.")
 
@@ -842,6 +842,8 @@ def clean_old_jobs():
             logging.info(f"Job #{job.job_id} with PID {job.pid} has been abandoned."
                          f"Updating job status to fail.")
             job.status = JobState.FAILURE.value
+            if job.drive is not None:
+                job.drive.release_current_job()
             db.session.commit()
             database_updater({'status': JobState.FAILURE.value}, job)
 
@@ -899,14 +901,21 @@ def save_disc_poster(final_directory, job):
     :return: None
     """
     if job.disctype == "dvd" and cfg.arm_config["RIP_POSTER"]:
-        os.system(f"mount {job.devpath}")
-        if os.path.isfile(job.mountpoint + "/JACKET_P/J00___5L.MP2"):
-            logging.info("Converting NTSC Poster Image")
-            os.system(f'ffmpeg -i "{job.mountpoint}/JACKET_P/J00___5L.MP2" "{final_directory}/poster.png"')
-        elif os.path.isfile(job.mountpoint + "/JACKET_P/J00___6L.MP2"):
-            logging.info("Converting PAL Poster Image")
-            os.system(f'ffmpeg -i "{job.mountpoint}/JACKET_P/J00___6L.MP2" "{final_directory}/poster.png"')
-        os.system(f"umount {job.devpath}")
+        plat = get_platform()
+        mountpoint = plat.ensure_mounted(job.devpath) or (Path(job.mountpoint) if job.mountpoint else None)
+        if mountpoint is None:
+            return
+        ntsc_poster = mountpoint / "JACKET_P" / "J00___5L.MP2"
+        pal_poster = mountpoint / "JACKET_P" / "J00___6L.MP2"
+        ffmpeg_bin = cfg.arm_config.get("FFMPEG_CLI") or "ffmpeg"
+        poster_src = ntsc_poster if ntsc_poster.is_file() else (pal_poster if pal_poster.is_file() else None)
+        if poster_src is not None:
+            logging.info("Converting DVD Poster Image (%s)", poster_src.name)
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-i", str(poster_src), os.path.join(final_directory, "poster.png")],
+                check=False,
+            )
+        plat.unmount_for_raw_access(job.devpath)
 
 
 def check_for_dupe_folder(have_dupes, hb_out_path, job):
