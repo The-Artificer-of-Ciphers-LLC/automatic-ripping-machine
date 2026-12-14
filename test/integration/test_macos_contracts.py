@@ -79,6 +79,11 @@ def test_macos_cli_tool_flag_contracts():
     assert "open" in (drutil_help.stdout or "")
     assert "close" in (drutil_help.stdout or "")
 
+    ioreg_help = subprocess.run(["ioreg", "-h"], capture_output=True, text=True, check=False)
+    ioreg_out = (ioreg_help.stdout or "") + (ioreg_help.stderr or "")
+    assert "-l list properties of all objects" in ioreg_out
+    assert "-a archive output" in ioreg_out
+
     hdiutil_help = subprocess.run(["hdiutil", "makehybrid", "-help"], capture_output=True, text=True, check=False)
     hdi_out = (hdiutil_help.stdout or "") + (hdiutil_help.stderr or "")
     for flag in ("-iso", "-joliet", "-udf", "-o"):

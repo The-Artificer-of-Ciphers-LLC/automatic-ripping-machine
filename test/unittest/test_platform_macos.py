@@ -89,8 +89,8 @@ def test_macos_list_optical_drives_parses_ioreg_and_diskutil(monkeypatch):
     )
 
     def fake_run(cmd, **kw):
-        if cmd[:3] == ["ioreg", "-r", "-c"]:
-            cls_name = cmd[3]
+        if cmd[:4] == ["ioreg", "-r", "-l", "-c"]:
+            cls_name = cmd[4]
             if cls_name == "IOBDBlockStorageDevice":
                 return type("R", (), {"returncode": 0, "stdout": bd_ioreg})()
             return type("R", (), {"returncode": 0, "stdout": empty_plist})()
@@ -433,7 +433,7 @@ def test_macos_list_optical_drives_discovers_empty_tray_via_ioreg_and_drutil(mon
     )
 
     def fake_run(cmd, **kw):
-        if cmd[:3] == ["ioreg", "-r", "-c"]:
+        if cmd[:4] == ["ioreg", "-r", "-l", "-c"]:
             return type("R", (), {"returncode": 0, "stdout": bd_services_plist})()
         if cmd == ["drutil", "list"]:
             return type("R", (), {"returncode": 0, "stdout": drutil_out})()

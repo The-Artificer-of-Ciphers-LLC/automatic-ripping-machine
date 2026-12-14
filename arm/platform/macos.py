@@ -358,7 +358,7 @@ class MacOSPlatform:
         used_drutil_indices: set[str] = set()
 
         for ioreg_class, caps in _IOREG_CLASSES:
-            entries = _run_plist(["ioreg", "-r", "-c", ioreg_class, "-a"])
+            entries = _run_plist(["ioreg", "-r", "-l", "-c", ioreg_class, "-a"])
             if not isinstance(entries, list):
                 continue
             for entry in entries:
