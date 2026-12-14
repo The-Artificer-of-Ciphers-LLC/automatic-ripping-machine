@@ -350,7 +350,10 @@ def generate_comments():
     allows us to easily add more settings later
     :return: json
     """
-    comments_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "comments.json")
+    ui_dir = os.path.dirname(os.path.abspath(__file__))
+    config_comments = os.path.join(os.path.dirname(ui_dir), "config", "comments.json")
+    legacy_comments = os.path.join(ui_dir, "comments.json")
+    comments_file = config_comments if os.path.isfile(config_comments) else legacy_comments
     try:
         with open(comments_file, "r") as comments_read_file:
             try:
