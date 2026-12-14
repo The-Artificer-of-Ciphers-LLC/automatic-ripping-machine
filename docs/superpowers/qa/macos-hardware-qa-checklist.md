@@ -6,7 +6,7 @@ Use this fork-local checklist to verify end-to-end behavior on physical macOS ha
 
 - [ ] Install Homebrew dependencies: `brew bundle` (from repo `Brewfile`)
 - [ ] Download MakeMKV from https://www.makemkv.com/download/, drag `MakeMKV.app` to `/Applications/`, and approve Gatekeeper (open once / System Settings → Privacy & Security)
-- [ ] Install editable package: `pip install -e ".[macos,web,dev]"`
+- [ ] Create venv and install editable package via `uv`: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[macos,web,dev]"`
 - [ ] Run `arm init` and confirm config/DB/logs created under `~/Library/Application Support/ARM/` and `~/Library/Logs/ARM/`
 - [ ] Run `arm doctor --json` and verify:
   - [ ] `arm64` native slices for `HandBrakeCLI`, `ffmpeg`, `makemkvcon` (no Rosetta 2 warnings on Apple Silicon)

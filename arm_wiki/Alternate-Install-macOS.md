@@ -7,7 +7,7 @@ ARM can run natively on macOS (Apple Silicon and Intel) without Docker or a virt
 - macOS on Apple Silicon (`arm64`) or Intel (`x86_64`)
   - On Apple Silicon Macs, use native `arm64` Homebrew (`/opt/homebrew`) and native `arm64` Python rather than Rosetta 2. See [Apple VideoToolbox support](Hardware-Transcode-Apple-VideoToolbox) for details.
 - [Homebrew](https://brew.sh/) installed
-- Python 3.9 or newer
+- [uv](https://docs.astral.sh/uv/) (installed by `brew bundle`; manages an isolated native `arm64`/`x86_64` Python 3.12 runtime without hitting macOS/Homebrew PEP 668 `externally-managed-environment` restrictions)
 - One or more internal or external USB optical drives (CD, DVD, or Blu-ray)
 
 ---
@@ -22,7 +22,7 @@ cd automatic-ripping-machine
 brew bundle
 ```
 
-This installs `handbrake` (`HandBrakeCLI`), `ffmpeg`, `libdvdcss`, `libdiscid`, `lsdvd`, `libcdio-paranoia` (`cd-paranoia`), `flac`, `lame`, and `openjdk` (optional, for Blu-ray BD-J support in MakeMKV; if needed for system Java wrappers, run `sudo ln -sfn /opt/homebrew/opt/openjdk/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk.jdk`).
+This installs `handbrake` (`HandBrakeCLI`), `ffmpeg`, `libdvdcss`, `libdiscid`, `lsdvd`, `libcdio-paranoia` (`cd-paranoia`), `flac`, `lame`, `openjdk` (optional, for Blu-ray BD-J support in MakeMKV; if needed for system Java wrappers, run `sudo ln -sfn /opt/homebrew/opt/openjdk/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk.jdk`), and `uv` (for managing the Python 3.12 virtual environment).
 
 Next, install **MakeMKV** manually into `/Applications/MakeMKV.app`:
 - Homebrew disabled `cask "makemkv"` on 2026-09-01 due to macOS Gatekeeper checks.
@@ -32,12 +32,23 @@ Next, install **MakeMKV** manually into `/Applications/MakeMKV.app`:
 
 ## Step 2: Install ARM Python Package
 
-Create and activate a virtual environment (recommended), then install ARM with the `macos` and `web` extras:
+macOS does not ship a global `pip`, and Homebrew's Python enforces PEP 668 (`externally-managed-environment`) and may track newer Python releases (such as 3.14/3.15) that lack prebuilt wheels for some dependencies. `uv` automatically downloads a standalone native Python 3.12 runtime and installs ARM into a local `.venv` without touching system or Homebrew Python.
+
+Create a Python 3.12 virtual environment and install ARM with the `macos` and `web` extras (recommended for running from a checkout or contributing):
 
 ```bash
-python3 -m venv .venv
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -e ".[macos,web]"
 source .venv/bin/activate
-pip install -e ".[macos,web]"
+```
+
+You can also invoke `.venv/bin/arm ...` directly without activating the shell environment.
+
+**Optional global CLI install:** To put `arm` directly on your `PATH` (in `~/.local/bin`) so you do not need to activate `.venv`:
+
+```bash
+uv tool install --python 3.12 --editable ".[macos,web]"
+uv tool update-shell
 ```
 
 - `macos` installs `pyobjc-framework-DiskArbitration` for native optical disc insertion/ejection monitoring.
@@ -180,4 +191,4 @@ arm service uninstall
 - **`makemkvcon` blocked by Gatekeeper or `makemkv_quarantine` warning**: Open `/Applications/MakeMKV.app` once via Finder, or inspect `xattr -p com.apple.quarantine /Applications/MakeMKV.app`.
 - **`tcc_volumes` failure in `arm doctor`**: Grant **Full Disk Access** to your terminal app and/or the `LaunchAgent`'s Python binary in **System Settings → Privacy & Security → Full Disk Access**, then restart the terminal or run `arm service uninstall && arm service install`.
 - **Drive busy or Music/DVD Player opens on disc insert**: Set all disc insertion actions to **Ignore** in **System Settings → CDs & DVDs**.
-- **VideoToolbox encoders missing on Apple Silicon**: Confirm `which HandBrakeCLI`, `which ffmpeg`, and `which python3` are native `arm64` binaries and not running under Rosetta 2. See [Apple VideoToolbox support](Hardware-Transcode-Apple-VideoToolbox).
+- **VideoToolbox encoders missing on Apple Silicon**: Confirm `which HandBrakeCLI`, `which ffmpeg`, and `which python3` (or `file .venv/bin/python` if using a `uv`-managed `.venv`) are native `arm64` binaries and not running under Rosetta 2. See [Apple VideoToolbox support](Hardware-Transcode-Apple-VideoToolbox).
