@@ -434,3 +434,190 @@ def test_extract_metadata_prefers_track_filename_and_preserves_title():
     assert album == "Artist Album"
     assert year == ""
     assert track_titles == {1: "My Song"}
+
+
+def test_extract_metadata_manual_override():
+    from arm.ripper.audio_native import _extract_metadata
+
+    job_both = SimpleNamespace(
+        artist="Original Artist",
+        album="Original Album",
+        title="Original Artist Original Album",
+        title_manual="Override Artist - Override Album",
+        tracks=[],
+    )
+    artist, album, _year, _tracks = _extract_metadata(job_both)
+    assert artist == "Override Artist"
+    assert album == "Override Album"
+
+    job_album_only = SimpleNamespace(
+        artist="Original Artist",
+        album="Original Album",
+        title="Original Artist Original Album",
+        title_manual="Override Album",
+        tracks=[],
+    )
+    artist, album, _year, _tracks = _extract_metadata(job_album_only)
+    assert artist == "Original Artist"
+    assert album == "Override Album"
+
+
+def test_musicbrainz_cdstub_sets_artist_and_album(monkeypatch):
+    from arm.ripper import music_brainz
+
+    job = SimpleNamespace(job_id=7)
+    monkeypatch.setattr(music_brainz.u, "put_track", lambda *_a, **_kw: None)
+    monkeypatch.setattr(music_brainz.u, "database_updater", lambda *_a, **_kw: True)
+
+    stub_info = {
+        "cdstub": {
+            "id": "stub-123",
+            "artist": "Stub Artist",
+            "title": "Stub Album",
+            "track-count": 1,
+            "track-list": [{"number": "1", "title": "Stub Track", "length": "180000"}],
+        }
+    }
+    res = music_brainz.check_musicbrainz_data(job, stub_info)
+    assert res == "Stub Artist Stub Album"
+    assert job.artist == "Stub Artist"
+    assert job.album == "Stub Album"
+
+
+def test_musicbrainz_to_audio_native_real_sqlalchemy_job(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    import arm.db as arm_db
+    from arm.config import config as cfg
+    from arm.models.job import Job
+    from arm.models.track import Track
+    from arm.ripper import audio_native, music_brainz
+
+    raw_dir = tmp_path / "raw"
+    completed_dir = tmp_path / "completed"
+    log_dir = tmp_path / "logs"
+    raw_dir.mkdir(exist_ok=True)
+    completed_dir.mkdir(exist_ok=True)
+    log_dir.mkdir(exist_ok=True)
+
+    monkeypatch.setitem(cfg.arm_config, "AUDIO_FORMAT", "flac")
+    monkeypatch.setitem(cfg.arm_config, "RAW_PATH", str(raw_dir))
+    monkeypatch.setitem(cfg.arm_config, "COMPLETED_PATH", str(completed_dir))
+    monkeypatch.setitem(cfg.arm_config, "LOGPATH", str(log_dir))
+
+    engine = arm_db.init_db(f"sqlite:///{tmp_path / 'arm.db'}")
+    arm_db.Base.metadata.create_all(engine)
+    session = arm_db.get_session()
+
+    with patch.object(Job, "parse_udev"), patch.object(Job, "get_pid"):
+        job = Job("/dev/disk20")
+    job.disctype = "music"
+    session.add(job)
+    session.commit()
+
+    def db_update(args, target_job):
+        if isinstance(args, dict):
+            for key, value in args.items():
+                setattr(target_job, key, value)
+            session.commit()
+        return True
+
+    def add_track(target_job, track_number, length, aspect_ratio, fps, main_feature, source, filename):
+        track = Track(
+            job_id=target_job.job_id,
+            track_number=str(track_number),
+            length=length,
+            aspect_ratio=aspect_ratio,
+            fps=fps,
+            main_feature=main_feature,
+            source=source,
+            basename=None,
+            filename=filename,
+        )
+        session.add(track)
+        session.commit()
+
+    monkeypatch.setattr(music_brainz.u, "database_updater", db_update)
+    monkeypatch.setattr(music_brainz.u, "put_track", add_track)
+    monkeypatch.setattr(music_brainz, "get_cd_art", lambda *_a, **_kw: False)
+    monkeypatch.setattr(audio_native, "database_updater", db_update)
+    monkeypatch.setattr(audio_native, "get_platform", lambda: MagicMock())
+
+    tagged_calls = []
+    monkeypatch.setattr(
+        audio_native,
+        "tag_audio_file",
+        lambda path, **kwargs: tagged_calls.append((path, kwargs)),
+    )
+
+    def fake_run(cmd, cwd=None, stdout=None, stderr=None, check=False, **kwargs):
+        exe = cmd[0]
+        if exe in ("cd-paranoia", "cdparanoia"):
+            (Path(cwd) / "track01.cdda.wav").write_bytes(b"RIFF0001")
+            (Path(cwd) / "track02.cdda.wav").write_bytes(b"RIFF0002")
+            return subprocess.CompletedProcess(cmd, 0)
+        if exe == "flac":
+            out_idx = cmd.index("-o") + 1
+            Path(cmd[out_idx]).write_bytes(b"fLaC")
+            return subprocess.CompletedProcess(cmd, 0)
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(audio_native.subprocess, "run", fake_run)
+
+    disc_info = {
+        "disc": {
+            "offset-count": 2,
+            "release-list": [
+                {
+                    "id": "c7ac537c-d7a3-4d0a-b2ba-0e00ac2ff575",
+                    "title": "Songbook Volumes III & IV",
+                    "date": "2026",
+                    "artist-credit": [{"artist": {"name": "Mary Spender"}}],
+                    "cover-art-archive": {"artwork": "false"},
+                    "medium-list": [
+                        {
+                            "format": "CD",
+                            "track-list": [
+                                {
+                                    "position": "1",
+                                    "number": "1",
+                                    "recording": {"title": "Bethlehem, PA", "length": "182000"},
+                                },
+                                {
+                                    "position": "2",
+                                    "number": "2",
+                                    "recording": {"title": "Rent Free", "length": "211000"},
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    }
+
+    res = music_brainz.check_musicbrainz_data(job, disc_info)
+    assert res == "Mary Spender Songbook Volumes III & IV"
+
+    # Simulate check_for_wait() calling session.refresh(job) before ripping
+    session.refresh(job)
+    assert job.artist == "Mary Spender"
+    assert job.album == "Songbook Volumes III & IV"
+
+    ok = audio_native.rip_audio_native(job, "audio.log")
+    assert ok is True
+
+    dest_dir = completed_dir / "music" / "Mary Spender" / "Songbook Volumes III & IV"
+    assert (dest_dir / "01 - Bethlehem, PA.flac").is_file()
+    assert (dest_dir / "02 - Rent Free.flac").is_file()
+    assert not (completed_dir / "music" / "Unknown Artist").exists()
+
+    assert len(tagged_calls) == 2
+    assert tagged_calls[0][1]["artist"] == "Mary Spender"
+    assert tagged_calls[0][1]["album"] == "Songbook Volumes III & IV"
+    assert tagged_calls[0][1]["year"] == "2026"
+    assert job.path == str(dest_dir)
+    tracks = job.tracks.order_by(Track.track_id).all()
+    assert len(tracks) == 2
+    assert tracks[0].filesize == len(b"fLaC")
+    assert tracks[1].filesize == len(b"fLaC")

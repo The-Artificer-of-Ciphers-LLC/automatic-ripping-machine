@@ -66,27 +66,51 @@ def _resolve_logfile(job: Any, logfile: str | Path) -> Path:
     return Path(log_dir) / path
 
 
+def _extract_track_titles(job: Any) -> dict[int, str]:
+    """Extract a ``{track_number: title}`` mapping from ``job.tracks``."""
+    track_titles: dict[int, str] = {}
+    tracks_attr = getattr(job, "tracks", None)
+    if tracks_attr is None:
+        return track_titles
+    iterable = tracks_attr.all() if hasattr(tracks_attr, "all") else tracks_attr
+    for track in iterable:
+        try:
+            num = int(getattr(track, "track_number", 0))
+        except (TypeError, ValueError):
+            continue
+        title = (getattr(track, "filename", None) or getattr(track, "basename", None) or "").strip()
+        if num > 0 and title:
+            track_titles[num] = title
+    return track_titles
+
+
 def _extract_metadata(job: Any) -> tuple[str, str, str, dict[int, str]]:
     """Extract (artist, album, year, track_titles) from a Job object."""
+    manual_title = (getattr(job, "title_manual", None) or "").strip()
     artist = (getattr(job, "artist", None) or "").strip()
     album = (getattr(job, "album", None) or "").strip()
-    raw_title = (
-        getattr(job, "title_manual", None)
-        or getattr(job, "title", None)
-        or getattr(job, "title_auto", None)
-        or getattr(job, "label", None)
-        or ""
-    ).strip()
 
-    if raw_title and (not artist or not album):
-        if " - " in raw_title:
-            parsed_artist, parsed_album = (part.strip() for part in raw_title.split(" - ", 1))
-            if not artist:
-                artist = parsed_artist
-            if not album:
-                album = parsed_album
-        elif not album:
-            album = raw_title
+    if manual_title:
+        if " - " in manual_title:
+            artist, album = (part.strip() for part in manual_title.split(" - ", 1))
+        else:
+            album = manual_title
+    else:
+        raw_title = (
+            getattr(job, "title", None)
+            or getattr(job, "title_auto", None)
+            or getattr(job, "label", None)
+            or ""
+        ).strip()
+        if raw_title and (not artist or not album):
+            if " - " in raw_title:
+                parsed_artist, parsed_album = (part.strip() for part in raw_title.split(" - ", 1))
+                if not artist:
+                    artist = parsed_artist
+                if not album:
+                    album = parsed_album
+            elif not album:
+                album = raw_title
 
     year = (
         getattr(job, "year_manual", None)
@@ -95,20 +119,7 @@ def _extract_metadata(job: Any) -> tuple[str, str, str, dict[int, str]]:
         or ""
     ).strip()
 
-    track_titles: dict[int, str] = {}
-    tracks_attr = getattr(job, "tracks", None)
-    if tracks_attr is not None:
-        iterable = tracks_attr.all() if hasattr(tracks_attr, "all") else tracks_attr
-        for track in iterable:
-            try:
-                num = int(getattr(track, "track_number", 0))
-            except (TypeError, ValueError):
-                continue
-            title = (getattr(track, "filename", None) or getattr(track, "basename", None) or "").strip()
-            if num > 0 and title:
-                track_titles[num] = title
-
-    return artist, album, year, track_titles
+    return artist, album, year, _extract_track_titles(job)
 
 
 def _fetch_cover_art(poster_url: str) -> tuple[bytes, str] | None:
@@ -240,6 +251,10 @@ def _mark_track_ripped(job: Any, track_num: int, dest_file: Path) -> None:
             track.new_filename = str(dest_file)
             track.ripped = True
             track.status = "success"
+            try:
+                track.filesize = dest_file.stat().st_size
+            except OSError:
+                pass
             break
 
 
@@ -334,7 +349,7 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
                 force=(idx == total_tracks),
             )
 
-        database_updater({"status": JobState.IDLE.value}, job)
+        database_updater({"status": JobState.IDLE.value, "path": str(dest_dir)}, job)
         logging.info("Native audio rip completed: %s (%d tracks)", dest_dir, total_tracks)
         return True
     except (OSError, RuntimeError, ValueError) as exc:
