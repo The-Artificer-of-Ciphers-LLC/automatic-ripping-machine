@@ -3,18 +3,15 @@ Small bugs that made ARM crash, or report nonsense, instead of handling an
 edge case. One test class per fix.
 """
 import subprocess
-import sys
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, '/opt/arm')
-from arm.models import system_drives  # noqa: E402
-from arm.ripper import ARMInfo, arm_ripper, handbrake, makemkv  # noqa: E402
-from arm.ui import app  # noqa: E402
-from arm.ui.jobs import jobs as jobs_routes  # noqa: E402
-from arm.ui.settings import DriveUtils, settings as settings_routes  # noqa: E402
+from arm.models import system_drives
+from arm.ripper import ARMInfo, arm_ripper, handbrake, makemkv
+from arm.ui.jobs import jobs as jobs_routes
+from arm.ui.settings import DriveUtils, settings as settings_routes
 
 
 class TestTrayStatusErrors(unittest.TestCase):
@@ -25,9 +22,10 @@ class TestTrayStatusErrors(unittest.TestCase):
             self.assertIsNone(system_drives._tray_status(None))
 
     def test_ioctl_error_returns_none(self):
-        with patch.object(system_drives.os, "open", return_value=99), \
+        with patch.object(system_drives.platform, "system", return_value="Linux"), \
+                patch.object(system_drives.os, "open", return_value=99), \
                 patch.object(system_drives.os, "close"), \
-                patch.object(system_drives.fcntl, "ioctl", side_effect=OSError(5, "Input/output error")):
+                patch("fcntl.ioctl", side_effect=OSError(5, "Input/output error")):
             self.assertIsNone(system_drives._tray_status("/dev/sr0"))
 
 
@@ -52,9 +50,7 @@ class TestMakeMkvDriveNotLinked(unittest.TestCase):
         with patch.object(makemkv, "prep_mkv"), \
                 patch.object(makemkv, "get_drives", return_value=[SimpleNamespace(mount="/dev/sr0", index=0)]), \
                 patch.object(makemkv.SystemDrives, "query", drives), \
-                patch.object(makemkv.db.session, "add"), \
-                patch.object(makemkv.db.session, "commit"), \
-                patch.object(makemkv.db.session, "refresh"):
+                patch.object(makemkv.db, "session", MagicMock()):
             with self.assertRaises(ValueError) as raised:
                 makemkv.makemkv(job)
         self.assertIn("not linked to job 7", str(raised.exception))
@@ -91,6 +87,8 @@ class TestActiveRipsPage(unittest.TestCase):
     """/activerips: filter_by() with a positional expression raised TypeError"""
 
     def test_page_builds_the_query(self):
+        from arm.ui import app
+
         with app.app_context(), app.test_request_context("/activerips"), \
                 patch.object(jobs_routes, "render_template", return_value="ok") as render:
             self.assertEqual(jobs_routes.rips.__wrapped__(), "ok")
@@ -101,6 +99,8 @@ class TestManualStartDevicePath(unittest.TestCase):
     """drive_manual: lstrip('/dev/') strips characters, so /dev/dvd became ''"""
 
     def test_dev_prefix_is_removed_once(self):
+        from arm.ui import app
+
         drives = MagicMock()
         drives.filter_by.return_value.first.return_value = SimpleNamespace(mount="/dev/dvd", name="DVD")
         process = MagicMock(returncode=0)
@@ -119,6 +119,8 @@ class TestNewDriveCount(unittest.TestCase):
     """drives_update: returned old - new, so one new drive was reported as -1"""
 
     def test_one_new_drive_is_one(self):
+        from arm.ui import app
+
         drives = MagicMock()
         drives.count.side_effect = [1, 2]
         drives.all.return_value = []

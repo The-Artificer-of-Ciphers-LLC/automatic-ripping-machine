@@ -37,7 +37,11 @@ def init_db(db_url: str) -> Engine:
     global _engine, _session_factory
 
     if _session_factory is not None:
-        _session_factory.remove()
+        try:
+            _session_factory.remove()
+        except RuntimeError:
+            # Flask-SQLAlchemy's scoped_session raises outside an app context
+            pass
     if _engine is not None:
         _engine.dispose()
 

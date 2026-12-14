@@ -87,5 +87,31 @@ jobs:
         sudo mkdir -p /opt/arm/arm /opt/arm/setup
         sudo cp -r arm/migrations /opt/arm/arm
         cp setup/arm.yaml /opt/arm/setup/arm.yaml
+    - name: Run unit tests
+      run: pytest test/unittest -v
     - name: Run A.R.M ui
       run: timeout 1 python ./arm/runui.py || code=$?; if [[ $code -ne 124 && $code -ne 0 ]]; then exit $code; fi
+
+  test-macos:
+    name: "Test A.R.M macOS"
+    runs-on: macos-14
+    strategy:
+      matrix:
+        python-version: ['3.9', '3.10', '3.11', '3.12']
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Install A.R.M dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e ".[macos,web,dev]"
+    - name: Lint with flake8
+      run: |
+        flake8 . --max-complexity=15 --max-line-length=120 --show-source --statistics
+    - name: Run unit tests
+      run: pytest test/unittest -v

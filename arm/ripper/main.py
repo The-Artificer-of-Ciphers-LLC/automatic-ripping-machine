@@ -16,7 +16,10 @@ from pathlib import Path
 from signal import signal, SIGTERM
 from typing import Optional
 
-import pyudev  # noqa: E402
+try:
+    import pyudev  # noqa: E402
+except ImportError:
+    pyudev = None  # type: ignore[assignment]
 
 # If the arm module can't be found, add the folder this file is in to PYTHONPATH
 # This is a bad workaround for non-existent packaging
@@ -57,6 +60,9 @@ def log_udev_params(dev_path):
     """log all udev parameters"""
 
     logging.debug("******************* Logging udev attributes *******************")
+    if pyudev is None:
+        logging.debug("pyudev not available; skipping udev attributes")
+        return
     context = pyudev.Context()
     device = pyudev.Devices.from_device_file(context, dev_path)
     for key, value in device.items():
