@@ -97,7 +97,7 @@ arm doctor
 ```
 
 `arm doctor` checks:
-- External binaries (`HandBrakeCLI`, `ffmpeg`, `ffprobe`, `abcde`, `cdparanoia`, `flac`, `drutil`, `diskutil`)
+- External binaries (`HandBrakeCLI`, `ffmpeg`, `ffprobe`, `lsdvd`, `abcde`, `cd-paranoia`, `flac`, `drutil`, `diskutil`)
 - MakeMKV binary, `app_Key` in `~/Library/MakeMKV/settings.conf`, `com.apple.quarantine`, and native `arm64` architecture on Apple Silicon
 - Apple VideoToolbox encoders (`vt_h264`, `vt_h265`, `vt_h265_10bit`)
 - Shared libraries (`libdvdcss`, `libdiscid`)
@@ -160,7 +160,7 @@ Include `--with-web` to also serve the Web UI from the `LaunchAgent`:
 arm service install --with-web
 ```
 
-This writes `~/Library/LaunchAgents/com.arm.agent.plist`, sets `PATH` to include `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`, logs to `~/Library/Logs/ARM/arm-agent.stdout.log` and `arm-agent.stderr.log`, and bootstraps the service with `launchctl`.
+This writes `~/Library/LaunchAgents/com.arm.agent.plist`, sets `PATH` to include `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`, logs to `~/Library/Logs/ARM/arm-agent.stdout.log` and `arm-agent.stderr.log`, and bootstraps the service with `launchctl`.
 
 Manage the service with:
 

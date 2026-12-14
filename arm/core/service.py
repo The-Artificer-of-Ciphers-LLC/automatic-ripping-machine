@@ -106,6 +106,7 @@ def _serialize_job(job: Job, include_tracks: bool = True) -> dict[str, Any]:
         "label": job.label,
         "path": job.path,
         "ejected": bool(job.ejected),
+        "finished": bool(job.finished),
         "updated": bool(job.updated),
         "pid": job.pid,
         "is_iso": bool(job.is_iso),
@@ -205,14 +206,40 @@ def _check(name: str, status: str, detail: str) -> dict[str, str]:
     return {"name": name, "status": status, "detail": detail}
 
 
+def _check_macos_arch(check_name: str, bin_path: str | Path) -> dict[str, str]:
+    """Inspect Mach-O architecture on Apple Silicon and warn on x86_64-only binaries."""
+    archs = _run_quiet(["lipo", "-archs", str(bin_path)]) or _run_quiet(["file", str(bin_path)])
+    if "arm64" in archs:
+        return _check(check_name, "ok", f"Native arm64 slice ({archs})")
+    if "x86_64" in archs:
+        return _check(check_name, "warn", f"Running x86_64 under Rosetta 2 ({archs})")
+    return _check(check_name, "warn", archs or "Could not inspect binary architecture")
+
+
+def _resolve_executable(cmd_or_path: str) -> str | None:
+    """Resolve an executable name via PATH or an explicit filesystem path."""
+    found = shutil.which(cmd_or_path)
+    if found:
+        return found
+    candidate = Path(cmd_or_path)
+    return str(candidate) if candidate.is_file() else None
+
+
 class ArmService:
     """Single programmatic service facade used by both CLI and Web UI."""
 
     def __init__(self, config_path: str | Path | None = None) -> None:
         self._config_path = Path(config_path) if config_path is not None else None
 
+    def _ensure_db(self) -> None:
+        """Lazily initialize arm.db when no session factory is active yet."""
+        if arm_db._session_factory is None:
+            db_file = self.get_config()["DBFILE"]
+            arm_db.init_db(f"sqlite:///{db_file}")
+
     def scan_drives(self) -> list[dict[str, Any]]:
         """Discover attached optical drives, upsert SystemDrives rows, and return serialized drives."""
+        self._ensure_db()
         discovered = get_platform().list_optical_drives()
         with arm_db.session_scope() as session:
             for existing in session.query(SystemDrives).all():
@@ -249,6 +276,7 @@ class ArmService:
 
     def list_drives(self) -> list[dict[str, Any]]:
         """Return serialized SystemDrives rows with live tray status and active job info."""
+        self._ensure_db()
         with arm_db.session_scope() as session:
             rows = session.query(SystemDrives).order_by(SystemDrives.drive_id).all()
             return [_serialize_drive(row, _safe_tray_status(row.mount, bool(row.stale))) for row in rows]
@@ -267,7 +295,13 @@ class ArmService:
         if mode is not None or skip_transcode is not None or eject is not None:
             env = os.environ.copy()
             if mode is not None:
-                env["ARM_RIPMETHOD"] = mode
+                norm_mode = mode.lower()
+                if norm_mode in ("auto", "manual"):
+                    env["ARM_DRIVE_MODE"] = norm_mode
+                elif norm_mode in ("mkv", "backup", "backup_dvd"):
+                    env["ARM_RIPMETHOD"] = norm_mode
+                else:
+                    raise ValueError(f"Unsupported rip mode: {mode!r}")
             if skip_transcode is not None:
                 env["ARM_SKIP_TRANSCODE"] = "true" if skip_transcode else "false"
             if eject is not None:
@@ -282,9 +316,12 @@ class ArmService:
 
     def list_jobs(self, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """List jobs ordered newest-first, optionally filtered by status."""
+        self._ensure_db()
         with arm_db.session_scope() as session:
             query = session.query(Job).order_by(Job.job_id.desc())
-            if status is not None:
+            if status == "active":
+                query = query.filter(~Job.finished)
+            elif status is not None:
                 query = query.filter(Job.status == status)
             if limit and limit > 0:
                 query = query.limit(int(limit))
@@ -292,6 +329,7 @@ class ArmService:
 
     def get_job(self, job_id: int) -> dict[str, Any] | None:
         """Return a serialized Job dict by ID, or None if not found."""
+        self._ensure_db()
         with arm_db.session_scope() as session:
             job = session.get(Job, int(job_id))
             if job is None:
@@ -300,6 +338,7 @@ class ArmService:
 
     def select_tracks(self, job_id: int, track_ids: list[int]) -> None:
         """Mark selected tracks for processing and set ``manual_start=True`` on the job."""
+        self._ensure_db()
         selected = {int(tid) for tid in track_ids}
         with arm_db.session_scope() as session:
             job = session.get(Job, int(job_id))
@@ -318,6 +357,7 @@ class ArmService:
         imdb_id: str = "",
     ) -> None:
         """Update manual title metadata on a job."""
+        self._ensure_db()
         with arm_db.session_scope() as session:
             job = session.get(Job, int(job_id))
             if job is None:
@@ -338,6 +378,7 @@ class ArmService:
 
     def abandon_job(self, job_id: int) -> bool:
         """Terminate job process tree, mark job failed, release drive, and eject if configured."""
+        self._ensure_db()
         auto_eject = bool(self.get_config().get("AUTO_EJECT"))
         with arm_db.session_scope() as session:
             job = session.get(Job, int(job_id))
@@ -363,6 +404,7 @@ class ArmService:
 
     def eject_drive(self, drive_id_or_devpath: str | int, mode: str = "eject") -> bool:
         """Resolve a drive by ID or devpath and control its tray."""
+        self._ensure_db()
         with arm_db.session_scope() as session:
             drive: SystemDrives | None = None
             if isinstance(drive_id_or_devpath, int) or str(drive_id_or_devpath).isdigit():
@@ -442,7 +484,7 @@ class ArmService:
         cfg_data = self.get_config()
         plat = get_platform()
 
-        checks.extend(self._doctor_binaries())
+        checks.extend(self._doctor_binaries(cfg_data))
         checks.extend(self._doctor_makemkv(plat))
         checks.extend(self._doctor_encoders(plat, cfg_data))
         checks.extend(self._doctor_libraries())
@@ -455,19 +497,33 @@ class ArmService:
             "checks": checks,
         }
 
-    def _doctor_binaries(self) -> list[dict[str, str]]:
+    def _doctor_binaries(self, cfg_data: dict[str, Any] | None = None) -> list[dict[str, str]]:
         """Check availability of external CLI dependencies."""
-        bins = ["HandBrakeCLI", "ffmpeg", "ffprobe", "abcde", "cdparanoia", "flac"]
+        cfg = cfg_data if cfg_data is not None else self.get_config()
+        cd_paranoia_bin = "cd-paranoia" if sys.platform == "darwin" else "cdparanoia"
+        bins = ["HandBrakeCLI", "ffmpeg", "ffprobe", "lsdvd", cd_paranoia_bin, "flac"]
         if sys.platform == "darwin":
             bins.extend(["drutil", "diskutil"])
         else:
-            bins.append("eject")
+            bins.extend(["abcde", "eject"])
 
         results: list[dict[str, str]] = []
         for binary in bins:
             path = shutil.which(binary)
             status = "ok" if path else "warn"
             results.append(_check(f"bin_{binary}", status, path or f"{binary} not found in PATH"))
+
+        if sys.platform == "darwin":
+            abcde_path = shutil.which("abcde")
+            audio_ripper = str(cfg.get("AUDIO_RIPPER") or "").lower()
+            if abcde_path:
+                results.append(_check("bin_abcde", "ok", abcde_path))
+            elif audio_ripper == "abcde":
+                results.append(
+                    _check("bin_abcde", "warn", "abcde not found in PATH (required when AUDIO_RIPPER=abcde)")
+                )
+            else:
+                results.append(_check("bin_abcde", "skip", "Optional on macOS (AUDIO_RIPPER != abcde)"))
         return results
 
     def _doctor_makemkv(self, plat: Any) -> list[dict[str, str]]:
@@ -507,13 +563,7 @@ class ArmService:
                 results.append(_check("makemkv_quarantine", "skip", "/Applications/MakeMKV.app not present"))
 
             if platform.machine() == "arm64" and mkv_bin:
-                archs = _run_quiet(["lipo", "-archs", str(mkv_bin)]) or _run_quiet(["file", str(mkv_bin)])
-                if "arm64" in archs:
-                    results.append(_check("makemkv_arch", "ok", f"Native arm64 slice ({archs})"))
-                elif "x86_64" in archs:
-                    results.append(_check("makemkv_arch", "warn", f"Running x86_64 under Rosetta 2 ({archs})"))
-                else:
-                    results.append(_check("makemkv_arch", "warn", archs or "Could not inspect binary architecture"))
+                results.append(_check_macos_arch("makemkv_arch", mkv_bin))
         return results
 
     def _doctor_encoders(self, plat: Any, cfg_data: dict[str, Any]) -> list[dict[str, str]]:
@@ -526,7 +576,15 @@ class ArmService:
             detail = (
                 f"vt_h264={caps.vt_h264}, vt_h265={caps.vt_h265}, vt_h265_10bit={caps.vt_h265_10bit}"
             )
-            return [_check("videotoolbox", "ok" if vt_ok else "warn", detail)]
+            results = [_check("videotoolbox", "ok" if vt_ok else "warn", detail)]
+            if platform.machine() == "arm64":
+                hb_path = _resolve_executable(hb_cli)
+                if hb_path:
+                    results.append(_check_macos_arch("handbrake_arch", hb_path))
+                ff_path = _resolve_executable(ff_cli)
+                if ff_path:
+                    results.append(_check_macos_arch("ffmpeg_arch", ff_path))
+            return results
         hw_ok = caps.nvenc or caps.qsv or caps.vcn
         detail = f"nvenc={caps.nvenc}, qsv={caps.qsv}, vcn={caps.vcn}"
         return [_check("hw_encoders", "ok" if hw_ok else "warn", detail)]

@@ -309,6 +309,123 @@ def test_run_doctor_reports_rosetta_warning_and_macos_checks(tmp_path, monkeypat
     by_name = {c["name"]: c for c in report["checks"]}
     assert by_name["makemkv_arch"]["status"] == "warn"
     assert "Rosetta" in by_name["makemkv_arch"]["detail"]
+    assert by_name["handbrake_arch"]["status"] == "warn"
+    assert "Rosetta" in by_name["handbrake_arch"]["detail"]
+    assert by_name["ffmpeg_arch"]["status"] == "warn"
+    assert "Rosetta" in by_name["ffmpeg_arch"]["detail"]
+    assert by_name["bin_cd-paranoia"]["status"] == "ok"
+    assert by_name["bin_lsdvd"]["status"] == "ok"
+    assert by_name["bin_abcde"]["status"] == "ok"
     assert by_name["makemkv_key"]["status"] == "ok"
     assert by_name["videotoolbox"]["status"] == "ok"
     assert by_name["tcc_volumes"]["status"] == "ok"
+
+
+def test_run_doctor_darwin_skips_abcde_unless_configured_and_linux_uses_cdparanoia(monkeypatch):
+    from arm.core import service as svc_mod
+
+    fake_platform = _FakePlatform()
+    monkeypatch.setattr(svc_mod, "get_platform", lambda: fake_platform)
+    monkeypatch.setattr(svc_mod.os, "access", lambda p, m: True)
+    monkeypatch.setattr(svc_mod.os, "listdir", lambda p: [])
+    monkeypatch.setattr(svc_mod, "_run_quiet", lambda cmd: "arm64" if cmd[0] == "lipo" else "")
+
+    svc = svc_mod.ArmService()
+
+    # Darwin without abcde in PATH and AUDIO_RIPPER=native -> bin_abcde is skipped
+    monkeypatch.setattr(svc_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(svc_mod.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(
+        svc_mod.shutil,
+        "which",
+        lambda name: None if name == "abcde" else f"/opt/homebrew/bin/{name}",
+    )
+    report_darwin = svc.run_doctor()
+    by_name_darwin = {c["name"]: c for c in report_darwin["checks"]}
+    assert by_name_darwin["bin_abcde"]["status"] == "skip"
+    assert "bin_cd-paranoia" in by_name_darwin
+    assert "bin_cdparanoia" not in by_name_darwin
+    assert by_name_darwin["handbrake_arch"]["status"] == "ok"
+    assert by_name_darwin["ffmpeg_arch"]["status"] == "ok"
+
+    # Linux uses cdparanoia and checks abcde normally
+    monkeypatch.setattr(svc_mod.sys, "platform", "linux")
+    monkeypatch.setattr(svc_mod.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(svc_mod.shutil, "which", lambda name: f"/usr/bin/{name}")
+    report_linux = svc.run_doctor()
+    by_name_linux = {c["name"]: c for c in report_linux["checks"]}
+    assert "bin_cdparanoia" in by_name_linux
+    assert "bin_lsdvd" in by_name_linux
+    assert by_name_linux["bin_abcde"]["status"] == "ok"
+
+
+def test_list_jobs_active_filter_includes_all_non_finished_states():
+    from arm.core.service import ArmService
+
+    with arm_db.session_scope() as session:
+        for st in (
+            JobState.IDLE.value,
+            JobState.VIDEO_RIPPING.value,
+            JobState.TRANSCODE_ACTIVE.value,
+            JobState.VIDEO_WAITING.value,
+            JobState.TRANSCODE_WAITING.value,
+            JobState.VIDEO_INFO.value,
+            JobState.SUCCESS.value,
+            JobState.FAILURE.value,
+        ):
+            session.add(_make_job("/dev/disk2", status=st, title=f"Job {st}"))
+
+    active_jobs = ArmService().list_jobs(status="active", limit=50)
+    statuses = {j["status"] for j in active_jobs}
+    assert statuses == {
+        JobState.IDLE.value,
+        JobState.VIDEO_RIPPING.value,
+        JobState.TRANSCODE_ACTIVE.value,
+        JobState.VIDEO_WAITING.value,
+        JobState.TRANSCODE_WAITING.value,
+        JobState.VIDEO_INFO.value,
+    }
+
+
+def test_start_rip_separates_drive_mode_and_ripmethod_env(monkeypatch):
+    from arm.core.service import ArmService
+
+    envs: list[dict[str, str]] = []
+
+    def fake_popen(cmd, **kw):
+        envs.append(kw.get("env", {}))
+        return type("P", (), {"pid": 321})()
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    svc = ArmService()
+
+    svc.start_rip("/dev/disk2", mode="manual", skip_transcode=True, eject=False, background=True)
+    assert envs[-1]["ARM_DRIVE_MODE"] == "manual"
+    assert "ARM_RIPMETHOD" not in envs[-1] or envs[-1]["ARM_RIPMETHOD"] != "manual"
+    assert envs[-1]["ARM_SKIP_TRANSCODE"] == "true"
+    assert envs[-1]["ARM_AUTO_EJECT"] == "false"
+
+    svc.start_rip("/dev/disk2", mode="backup", background=True)
+    assert envs[-1]["ARM_RIPMETHOD"] == "backup"
+    assert "ARM_DRIVE_MODE" not in envs[-1] or envs[-1]["ARM_DRIVE_MODE"] != "backup"
+
+
+def test_ripper_main_honors_env_overrides(monkeypatch):
+    from arm.ripper import main as ripper_main
+    from arm.ripper import utils as ripper_utils
+
+    cfg_dict = {
+        "SKIP_TRANSCODE": False,
+        "AUTO_EJECT": True,
+        "RIPMETHOD": "mkv",
+    }
+    monkeypatch.setenv("ARM_SKIP_TRANSCODE", "1")
+    monkeypatch.setenv("ARM_AUTO_EJECT", "0")
+    monkeypatch.setenv("ARM_RIPMETHOD", "backup")
+    monkeypatch.setenv("ARM_DRIVE_MODE", "manual")
+
+    ripper_main._apply_rip_env_overrides(cfg_dict)
+    assert cfg_dict["SKIP_TRANSCODE"] is True
+    assert cfg_dict["AUTO_EJECT"] is False
+    assert cfg_dict["RIPMETHOD"] == "backup"
+    assert ripper_utils.get_drive_mode("/dev/disk2") == "manual"

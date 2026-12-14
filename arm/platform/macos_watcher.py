@@ -138,6 +138,9 @@ def watch_drives_diskarbitration(
             )
         )
 
+    def _on_description_changed(disk_ref: Any, _keys: Any, context: Any) -> None:
+        _on_appeared_or_changed(disk_ref, context)
+
     def _on_disappeared(disk_ref: Any, _context: Any) -> None:
         desc = DA.DADiskCopyDescription(disk_ref)
         bsd_name = str(desc.get(DA.kDADiskDescriptionMediaBSDNameKey) or "") if desc else ""
@@ -163,7 +166,7 @@ def watch_drives_diskarbitration(
     runloop = CF.CFRunLoopGetCurrent()
     DA.DASessionScheduleWithRunLoop(session, runloop, CF.kCFRunLoopDefaultMode)
     DA.DARegisterDiskAppearedCallback(session, None, _on_appeared_or_changed, None)
-    DA.DARegisterDiskDescriptionChangedCallback(session, None, None, _on_appeared_or_changed, None)
+    DA.DARegisterDiskDescriptionChangedCallback(session, None, None, _on_description_changed, None)
     DA.DARegisterDiskDisappearedCallback(session, None, _on_disappeared, None)
 
     try:
@@ -172,7 +175,7 @@ def watch_drives_diskarbitration(
             while events:
                 yield events.popleft()
     finally:
-        for cb in (_on_appeared_or_changed, _on_disappeared):
+        for cb in (_on_appeared_or_changed, _on_description_changed, _on_disappeared):
             try:
                 DA.DAUnregisterCallback(session, cb, None)
             except Exception:  # pragma: no cover - defensive cleanup

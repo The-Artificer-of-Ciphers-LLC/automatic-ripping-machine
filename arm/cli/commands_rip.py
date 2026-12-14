@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -48,6 +49,15 @@ def _resolve_drive_devpath(svc: ArmService, drive: str | None) -> str:
     return devpath
 
 
+def _normalize_devpath(devpath: str | None) -> str:
+    if not devpath:
+        return ""
+    raw = devpath.strip()
+    if not raw.startswith("/dev/"):
+        raw = f"/dev/{raw}"
+    return re.sub(r"^(/dev/)r(disk\d+(?:s\d+)?)$", r"\1\2", raw)
+
+
 def _spawn_rip_process(
     devpath: str,
     mode: str | None,
@@ -57,7 +67,11 @@ def _spawn_rip_process(
     cmd = [sys.executable, "-m", "arm.ripper.main", "-d", devpath]
     env = os.environ.copy()
     if mode is not None:
-        env["ARM_RIPMETHOD"] = mode
+        norm_mode = mode.lower()
+        if norm_mode in ("auto", "manual"):
+            env["ARM_DRIVE_MODE"] = norm_mode
+        elif norm_mode in ("mkv", "backup", "backup_dvd"):
+            env["ARM_RIPMETHOD"] = norm_mode
     if skip_transcode:
         env["ARM_SKIP_TRANSCODE"] = "true"
     if no_eject:
@@ -82,11 +96,26 @@ def _restore_signal_handlers(previous: dict[int, Any]) -> None:
         signal.signal(sig, handler)
 
 
-def _find_latest_job_for_rip(svc: ArmService, devpath: str, pid: int | None) -> dict[str, Any] | None:
-    for job in svc.list_jobs(limit=10):
-        if pid is not None and job.get("pid") == pid:
-            return job
-        if job.get("devpath") == devpath:
+def _find_latest_job_for_rip(
+    svc: ArmService,
+    devpath: str,
+    pid: int | None,
+    pre_spawn_max_id: int = 0,
+) -> dict[str, Any] | None:
+    jobs = svc.list_jobs(limit=10)
+    if pid is not None:
+        for job in jobs:
+            if job.get("pid") == pid:
+                return job
+    target = _normalize_devpath(devpath)
+    for job in jobs:
+        if _normalize_devpath(job.get("devpath")) != target:
+            continue
+        is_finished = bool(job.get("finished")) or job.get("status") in (
+            JobState.SUCCESS.value,
+            JobState.FAILURE.value,
+        )
+        if not is_finished or int(job.get("job_id") or 0) > pre_spawn_max_id:
             return job
     return None
 
@@ -131,21 +160,23 @@ def _cleanup_interrupted_rip(
 ) -> None:
     terminate_process_tree(pid)
     auto_eject = False if no_eject else bool(svc.get_config().get("AUTO_EJECT"))
-    active_states = {
-        JobState.IDLE.value,
-        JobState.VIDEO_RIPPING.value,
-        JobState.MANUAL_WAIT_STARTED.value,
-    }
+    norm_devpath = _normalize_devpath(devpath)
 
     with arm_db.session_scope() as session:
-        job = (
-            session.query(Job)
-            .filter(Job.devpath == devpath, Job.status.in_(active_states))
-            .order_by(Job.job_id.desc())
-            .first()
-        )
-        if job is None and pid is not None:
+        job = None
+        if pid is not None:
             job = session.query(Job).filter(Job.pid == pid).order_by(Job.job_id.desc()).first()
+        if job is None:
+            candidates = (
+                session.query(Job)
+                .filter(~Job.finished)
+                .order_by(Job.job_id.desc())
+                .all()
+            )
+            for candidate in candidates:
+                if _normalize_devpath(candidate.devpath) == norm_devpath:
+                    job = candidate
+                    break
 
         if job is not None:
             if job.pid and job.pid != pid:
@@ -177,11 +208,12 @@ def _poll_rip_loop(
     mode: str | None,
     as_json: bool,
     console: Console,
+    pre_spawn_max_id: int = 0,
 ) -> int:
     prompted_jobs: set[int] = set()
     if as_json:
         while proc.poll() is None:
-            job = _find_latest_job_for_rip(svc, devpath, getattr(proc, "pid", None))
+            job = _find_latest_job_for_rip(svc, devpath, getattr(proc, "pid", None), pre_spawn_max_id)
             if job and mode == "manual" and job.get("status") == JobState.MANUAL_WAIT_STARTED.value:
                 jid = int(job["job_id"])
                 if jid not in prompted_jobs and job.get("tracks"):
@@ -200,7 +232,7 @@ def _poll_rip_loop(
     ) as progress:
         task_id = progress.add_task(f"Ripping {devpath}", total=100.0, eta="")
         while proc.poll() is None:
-            job = _find_latest_job_for_rip(svc, devpath, getattr(proc, "pid", None))
+            job = _find_latest_job_for_rip(svc, devpath, getattr(proc, "pid", None), pre_spawn_max_id)
             if job is not None:
                 stage = job.get("stage") or job.get("status") or "working"
                 pct = float(job.get("progress_percent") or 0.0)
@@ -222,7 +254,7 @@ def _poll_rip_loop(
 @click.argument("drive", required=False, default=None)
 @click.option(
     "--mode",
-    type=click.Choice(["auto", "manual", "backup", "mkv"], case_sensitive=False),
+    type=click.Choice(["auto", "manual", "backup", "backup_dvd", "mkv"], case_sensitive=False),
     default=None,
     help="Override rip mode for this run.",
 )
@@ -241,18 +273,20 @@ def rip_cmd(
     devpath = _resolve_drive_devpath(svc, drive)
     norm_mode = mode.lower() if mode is not None else None
     console = Console(stderr=as_json)
+    existing_jobs = svc.list_jobs(limit=1)
+    pre_spawn_max_id = int(existing_jobs[0]["job_id"]) if existing_jobs else 0
 
     proc = _spawn_rip_process(devpath, norm_mode, skip_transcode, no_eject)
     prev_handlers = _install_signal_handlers()
     try:
-        rc = _poll_rip_loop(svc, proc, devpath, norm_mode, as_json, console)
+        rc = _poll_rip_loop(svc, proc, devpath, norm_mode, as_json, console, pre_spawn_max_id)
     except KeyboardInterrupt as exc:
         _cleanup_interrupted_rip(svc, devpath, getattr(proc, "pid", None), no_eject)
         raise click.ClickException("Rip interrupted.") from exc
     finally:
         _restore_signal_handlers(prev_handlers)
 
-    job = _find_latest_job_for_rip(svc, devpath, getattr(proc, "pid", None))
+    job = _find_latest_job_for_rip(svc, devpath, getattr(proc, "pid", None), pre_spawn_max_id)
     if as_json:
         click.echo(json.dumps({"devpath": devpath, "exit_code": rc, "job": job}, indent=2))
     if rc != 0:

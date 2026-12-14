@@ -123,6 +123,16 @@ def test_cli_init_macos_creates_config_apprise_db_and_scans(tmp_path, monkeypatc
     migrations_dir = Path(arm_db.__file__).resolve().parent / "migrations"
     assert arm_db.get_db_revision(f"sqlite:///{db_file}") == arm_db.get_head_revision(migrations_dir)
 
+    from arm.models.system_info import SystemInfo
+    from arm.models.user import User
+
+    with arm_db.session_scope() as session:
+        users = session.query(User).all()
+        infos = session.query(SystemInfo).all()
+        assert len(users) == 1
+        assert users[0].email == "admin"
+        assert len(infos) == 1
+
 
 def test_cli_config_path_get_set_edit(isolated_cli_env, monkeypatch):
     from arm.cli.main import cli

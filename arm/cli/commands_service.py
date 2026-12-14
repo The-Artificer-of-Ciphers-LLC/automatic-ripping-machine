@@ -14,7 +14,7 @@ import click
 from arm.config.config import default_config_paths
 
 _SERVICE_LABEL = "com.arm.agent"
-_DEFAULT_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+_DEFAULT_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 
 def _launchagent_plist_path() -> Path:

@@ -19,6 +19,8 @@ def test_launchagent_plist_includes_homebrew_path(tmp_path):
 
     plist = build_launchagent_plist(python_bin="/usr/bin/python3", log_dir=tmp_path, with_web=True)
     assert "/opt/homebrew/bin" in plist["EnvironmentVariables"]["PATH"]
+    assert "/usr/sbin" in plist["EnvironmentVariables"]["PATH"]
+    assert "/sbin" in plist["EnvironmentVariables"]["PATH"]
     assert plist["RunAtLoad"] is True
     assert plist["KeepAlive"] is True
     assert plist["Label"] == "com.arm.agent"
@@ -120,7 +122,7 @@ def test_diskarbitration_watcher_with_mocked_frameworks(monkeypatch):
         on_changed = callbacks["changed"]
         on_disappeared = callbacks["disappeared"]
         on_appeared("disk_ref", None)
-        on_changed("disk_ref", None)
+        on_changed("disk_ref", ["DAVolumePath"], None)
         on_disappeared("disk_ref", None)
         stop_event.set()
         return 0
@@ -133,10 +135,11 @@ def test_diskarbitration_watcher_with_mocked_frameworks(monkeypatch):
     fake_da.kDADiskDescriptionMediaTypeKey = "DAMediaType"
     fake_da.kDADiskDescriptionVolumePathKey = "DAVolumePath"
     fake_da.kDADiskDescriptionVolumeNameKey = "DAVolumeName"
+    unregistered: list[object] = []
     fake_da.DASessionCreate = lambda _alloc: "da_session"
     fake_da.DASessionScheduleWithRunLoop = lambda _s, _rl, _m: None
     fake_da.DASessionUnscheduleFromRunLoop = lambda _s, _rl, _m: None
-    fake_da.DAUnregisterCallback = lambda _s, _cb, _ctx: None
+    fake_da.DAUnregisterCallback = lambda _s, cb, _ctx: unregistered.append(cb)
     fake_da.DADiskCopyWholeDisk = lambda disk: disk
 
     def reg_appeared(_s, _m, cb, _ctx):
@@ -186,6 +189,7 @@ def test_diskarbitration_watcher_with_mocked_frameworks(monkeypatch):
     assert events[0].volume_name == "TEST_DVD"
     assert events[1].event_type == "removed"
     assert events[1].devpath == "/dev/disk2"
+    assert len(unregistered) == 3
 
 
 def test_macos_platform_watch_drives_falls_back_to_polling(monkeypatch):
@@ -216,7 +220,8 @@ def test_cli_watch_spawns_rip_and_skips_locked_drive(monkeypatch, tmp_path):
 
     started: list[str] = []
     monkeypatch.setattr(ArmService, "start_rip", lambda self, devpath: started.append(devpath) or 1234)
-    monkeypatch.setattr(ArmService, "list_drives", lambda self: [])
+    monkeypatch.setattr(ArmService, "list_drives", lambda self: [{"devpath": "/dev/disk3", "stale": False}])
+    monkeypatch.setattr(ArmService, "scan_drives", lambda self: [])
 
     lock_dir = tmp_path / "locks"
     monkeypatch.setattr("arm.cli.commands_watch._default_lock_dir", lambda: lock_dir)
@@ -274,3 +279,55 @@ def test_cli_root_registers_watch_and_service():
     assert res.exit_code == 0
     assert "watch" in res.output
     assert "service" in res.output
+
+
+def test_cli_watch_scans_unknown_hotplug_drive(monkeypatch, tmp_path):
+    from arm.cli.main import cli
+    from arm.core.service import ArmService
+
+    events = [DiscEvent(event_type="inserted", devpath="/dev/disk9", volume_name="NEW_USB_DVD")]
+    monkeypatch.setattr("arm.cli.commands_watch.watch_drives_polling", lambda _stop: iter(events))
+
+    scanned: list[bool] = []
+    started: list[str] = []
+    monkeypatch.setattr(ArmService, "list_drives", lambda self: [])
+    monkeypatch.setattr(ArmService, "scan_drives", lambda self: scanned.append(True) or [])
+    monkeypatch.setattr(ArmService, "start_rip", lambda self, devpath: started.append(devpath) or 5678)
+    monkeypatch.setattr("arm.cli.commands_watch._default_lock_dir", lambda: tmp_path / "locks")
+
+    res = CliRunner().invoke(cli, ["watch", "--poll"])
+    assert res.exit_code == 0
+    assert scanned == [True]
+    assert started == ["/dev/disk9"]
+
+
+def test_start_web_ui_thread_uses_runui_startup_get_host_and_waitress(monkeypatch):
+    from arm.cli.commands_watch import _start_web_ui_thread
+    from arm.core.service import ArmService
+
+    calls: list[tuple[str, object]] = []
+    fake_app = object()
+
+    monkeypatch.setattr("arm.ui.create_app", lambda: fake_app)
+    monkeypatch.setattr("arm.runui.startup", lambda app: calls.append(("startup", app)))
+    monkeypatch.setattr("arm.runui.get_host", lambda: "127.0.0.1")
+    monkeypatch.setattr(
+        "waitress.serve",
+        lambda app, host=None, port=None, threads=None: calls.append(("serve", (app, host, port, threads))),
+    )
+    monkeypatch.setattr(ArmService, "get_config", lambda self: {"WEBSERVER_PORT": 8181})
+
+    class ImmediateThread:
+        def __init__(self, target=None, name=None, daemon=None):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    monkeypatch.setattr("arm.cli.commands_watch.threading.Thread", ImmediateThread)
+
+    _start_web_ui_thread(ArmService())
+    assert calls == [
+        ("startup", fake_app),
+        ("serve", (fake_app, "127.0.0.1", 8181, 40)),
+    ]

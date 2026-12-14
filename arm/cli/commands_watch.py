@@ -60,19 +60,34 @@ def _restore_stop_handlers(previous: dict[int, Any]) -> None:
 
 def _start_web_ui_thread(svc: ArmService) -> None:
     """Start the ARM Flask web UI in a background daemon thread."""
+    from waitress import serve
+
+    import arm.runui as runui
     from arm.ui import create_app
 
     cfg = svc.get_config()
-    host = str(cfg.get("WEBSERVER_IP") or "127.0.0.1")
     port = int(cfg.get("WEBSERVER_PORT") or 8080)
     app = create_app()
+    runui.startup(app)
+    host = runui.get_host()
     thread = threading.Thread(
-        target=lambda: app.run(host=host, port=port, use_reloader=False),
+        target=lambda: serve(app, host=host, port=port, threads=40),
         name="arm-web-ui",
         daemon=True,
     )
     thread.start()
     click.echo(f"Started ARM Web UI on http://{host}:{port}")
+
+
+def _ensure_drive_known(svc: ArmService, devpath: str) -> None:
+    """Scan optical drives when a hotplugged devpath has no active DB row yet."""
+    known = {
+        str(d.get("devpath") or d.get("mount") or "")
+        for d in svc.list_drives()
+        if not d.get("stale")
+    }
+    if devpath not in known:
+        svc.scan_drives()
 
 
 @click.command("watch")
@@ -99,6 +114,7 @@ def watch_cmd(poll: bool, with_web: bool) -> None:
             if _is_drive_busy(svc, event.devpath, lock_dir):
                 click.echo(f"Skipping {event.devpath}: drive is already busy.")
                 continue
+            _ensure_drive_known(svc, event.devpath)
             pid = svc.start_rip(event.devpath)
             label = event.volume_name or "unnamed"
             click.echo(f"Disc inserted on {event.devpath} ({label}); started rip pid {pid}.")

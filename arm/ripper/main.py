@@ -6,6 +6,7 @@ For help please visit https://github.com/automatic-ripping-machine/automatic-rip
 """
 import argparse  # noqa: E402
 import logging  # noqa: E402
+import os  # noqa: E402
 import sys
 import time  # noqa: E402
 import datetime  # noqa: E402
@@ -15,7 +16,7 @@ from contextlib import ExitStack
 from importlib.util import find_spec
 from pathlib import Path
 from signal import signal, SIGTERM
-from typing import Optional
+from typing import Any, Optional
 
 # If the arm module can't be found, add the folder this file is in to PYTHONPATH
 # This is a bad workaround for non-existent packaging
@@ -166,6 +167,33 @@ def main():
         raise utils.RipperException(f"Couldn't identify the disc type: {job.disctype}")
 
 
+def _parse_env_bool(raw: Optional[str]) -> Optional[bool]:
+    """Parse an environment boolean override ('1'/'true' or '0'/'false')."""
+    if raw is None:
+        return None
+    norm = raw.strip().lower()
+    if norm in ("1", "true", "yes", "on"):
+        return True
+    if norm in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def _apply_rip_env_overrides(arm_config: dict[str, Any]) -> None:
+    """Apply ARM_* environment variable overrides onto the active config dict."""
+    skip_transcode = _parse_env_bool(os.environ.get("ARM_SKIP_TRANSCODE"))
+    if skip_transcode is not None:
+        arm_config["SKIP_TRANSCODE"] = skip_transcode
+
+    auto_eject = _parse_env_bool(os.environ.get("ARM_AUTO_EJECT"))
+    if auto_eject is not None:
+        arm_config["AUTO_EJECT"] = auto_eject
+
+    ripmethod = (os.environ.get("ARM_RIPMETHOD") or "").strip().lower()
+    if ripmethod in ("mkv", "backup", "backup_dvd"):
+        arm_config["RIPMETHOD"] = ripmethod
+
+
 def setup():
     global job
     global args
@@ -230,16 +258,15 @@ def setup():
     time.sleep(1)
     # Associate the job with the drive in the database
     drive_utils.update_drive_job(job)
+    _apply_rip_env_overrides(cfg.arm_config)
     # Add the job.config to db
     config = Config(cfg.arm_config, job_id=job.job_id)  # noqa: F811
-    # Check if the drive mode is set to manual, and load to the job config for later use
-    logging.debug(f"drive_mode: {drive.drive_mode}")
-    if drive.drive_mode == 'manual':
-        job.manual_mode = True
-        arm_db.get_session().commit()
-    else:
-        job.manual_mode = False
-        arm_db.get_session().commit()
+    # Check if the drive mode is set to manual (or overridden by ARM_DRIVE_MODE)
+    env_drive_mode = (os.environ.get("ARM_DRIVE_MODE") or "").strip().lower()
+    effective_drive_mode = env_drive_mode if env_drive_mode in ("auto", "manual") else drive.drive_mode
+    logging.debug(f"drive_mode: {effective_drive_mode}")
+    job.manual_mode = effective_drive_mode == 'manual'
+    arm_db.get_session().commit()
     utils.database_adder(config)
 
     try:

@@ -73,6 +73,26 @@ def _parse_config_value(raw: str) -> Any:
     return raw
 
 
+def _seed_default_user_and_system_info() -> None:
+    """Idempotently seed the default admin User and SystemInfo rows."""
+    import bcrypt
+
+    from arm.models.system_info import SystemInfo
+    from arm.models.user import User
+
+    with arm_db.session_scope() as session:
+        if session.query(User).count() == 0:
+            hashed = bcrypt.gensalt(12)
+            default_user = User(
+                email="admin",
+                password=bcrypt.hashpw(b"password", hashed),
+                hashed=hashed,
+            )
+            session.add(default_user)
+        if session.query(SystemInfo).count() == 0:
+            session.add(SystemInfo())
+
+
 @click.command("init")
 @click.option(
     "--media-dir",
@@ -124,6 +144,7 @@ def init_cmd(media_dir: Path | None, non_interactive: bool) -> None:
     migrations_dir = Path(arm_db.__file__).resolve().parent / "migrations"
     arm_db.init_db(db_url)
     arm_db.run_migrations(db_url, migrations_dir)
+    _seed_default_user_and_system_info()
 
     drives: list[dict[str, Any]] = []
     try:

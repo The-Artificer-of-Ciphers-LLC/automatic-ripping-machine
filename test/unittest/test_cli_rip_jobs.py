@@ -284,3 +284,83 @@ def test_cli_rip_sigterm_raises_signal_exit(isolated_cli_env, monkeypatch):
     assert signal.SIGTERM in handlers
     with pytest.raises(KeyboardInterrupt):
         handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+
+def test_cli_jobs_lazy_db_init_without_pre_init(isolated_cli_env, monkeypatch):
+    from arm.cli.main import cli
+
+    with arm_db.session_scope() as session:
+        job = Job("/dev/disk2")
+        job.title = "Lazy Init Job"
+        job.status = JobState.IDLE.value
+        session.add(job)
+
+    # Simulate fresh CLI invocation before arm_db.init_db() has been called
+    monkeypatch.setattr(arm_db, "_session_factory", None)
+    monkeypatch.setattr(arm_db, "_engine", None)
+
+    res = CliRunner().invoke(cli, ["jobs", "--json"])
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert len(payload) == 1
+    assert payload[0]["title"] == "Lazy Init Job"
+
+
+def test_find_latest_job_for_rip_ignores_stale_finished_and_matches_pid(isolated_cli_env):
+    from arm.cli.commands_rip import _find_latest_job_for_rip
+    from arm.core.service import ArmService
+
+    with arm_db.session_scope() as session:
+        old_finished = Job("/dev/disk2")
+        old_finished.status = JobState.SUCCESS.value
+        old_finished.pid = 1111
+        session.add(old_finished)
+        session.flush()
+        pre_max_id = old_finished.job_id
+
+    svc = ArmService()
+    # Before the new ripper creates its DB row, stale finished job on same devpath must not match
+    assert _find_latest_job_for_rip(svc, "/dev/disk2", pid=2222, pre_spawn_max_id=pre_max_id) is None
+
+    with arm_db.session_scope() as session:
+        new_job = Job("/dev/rdisk2")
+        new_job.status = JobState.TRANSCODE_ACTIVE.value
+        new_job.pid = 2222
+        session.add(new_job)
+        session.flush()
+        new_id = new_job.job_id
+
+    matched_by_pid = _find_latest_job_for_rip(svc, "/dev/disk2", pid=2222, pre_spawn_max_id=pre_max_id)
+    assert matched_by_pid is not None
+    assert matched_by_pid["job_id"] == new_id
+
+    matched_by_devpath = _find_latest_job_for_rip(svc, "/dev/disk2", pid=9999, pre_spawn_max_id=pre_max_id)
+    assert matched_by_devpath is not None
+    assert matched_by_devpath["job_id"] == new_id
+
+
+def test_cleanup_interrupted_rip_cleans_up_transcoding_job(isolated_cli_env, monkeypatch):
+    from arm.cli.commands_rip import _cleanup_interrupted_rip
+    from arm.core.service import ArmService
+
+    with arm_db.session_scope() as session:
+        drive = SystemDrives()
+        drive.name = "disk2"
+        drive.mount = "/dev/disk2"
+        drive.stale = False
+        session.add(drive)
+        job = Job("/dev/disk2")
+        job.status = JobState.TRANSCODE_ACTIVE.value
+        job.pid = 7777
+        session.add(job)
+        session.flush()
+        job_id = job.job_id
+        drive.job_id_current = job_id
+
+    monkeypatch.setattr("arm.cli.commands_rip.terminate_process_tree", lambda pid: None)
+    _cleanup_interrupted_rip(ArmService(), "/dev/rdisk2", pid=None, no_eject=True)
+
+    with arm_db.session_scope() as session:
+        refreshed = session.get(Job, job_id)
+        assert refreshed.status == JobState.FAILURE.value
+        assert refreshed.errors == "Interrupted by user"
