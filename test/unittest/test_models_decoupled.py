@@ -116,7 +116,9 @@ def test_query_before_init_db_raises(monkeypatch):
 
 
 def test_system_drives_tray_status_non_linux_returns_none(monkeypatch):
+    import sys
+
     from arm.models.system_drives import _tray_status
 
-    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr(sys, "platform", "win32")
     assert _tray_status("/dev/rdisk4") is None
