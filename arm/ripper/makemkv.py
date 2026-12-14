@@ -13,16 +13,16 @@ import enum
 import itertools
 import logging
 import os
-import re
 import shlex
-import shutil
 import subprocess
 from time import sleep, time
 
 import arm.config.config as cfg
 from arm.models import SystemDrives, Track
 from arm.models.job import JobState
+from arm.platform import get_platform
 from arm.ripper import utils
+from arm.ripper.makemkv_key import key_is_present, update_makemkv_key
 from arm.ripper.utils import notify
 from arm.ui import db
 
@@ -644,10 +644,15 @@ def makemkv_backup(job, rawpath):
         "--decrypt",
     ]
     cmd += shlex.split(job.config.MKV_ARGS)
+    disc_arg = (
+        f"disc:{job.drive.mdisc:d}"
+        if job.drive is not None and job.drive.mdisc is not None
+        else get_platform().resolve_makemkv_disc_arg(job.devpath)
+    )
     cmd += [
         f"--minlength={job.config.MINLENGTH}",
         f"--progress={progress_log(job)}",
-        f"disc:{job.drive.mdisc:d}",
+        disc_arg,
         rawpath,
     ]
     logging.info("Backing up disc")
@@ -702,7 +707,7 @@ def makemkv_mkv(job, rawpath):
         cmd += shlex.split(job.config.MKV_ARGS)
         cmd += [
             f"--progress={progress_log(job)}",
-            f"dev:{job.devpath}",
+            get_platform().resolve_makemkv_disc_arg(job.devpath),
             "all",
             rawpath,
             f"--minlength={job.config.MINLENGTH}",
@@ -786,7 +791,7 @@ def rip_mainfeature(job, track, rawpath):
     cmd += shlex.split(job.config.MKV_ARGS)
     cmd += [
         f"--progress={progress_log(job)}",
-        f"dev:{job.devpath}",
+        get_platform().resolve_makemkv_disc_arg(job.devpath),
         track.track_number,
         rawpath,
         f"--minlength={job.config.MINLENGTH}",
@@ -842,7 +847,7 @@ def process_single_tracks(job, rawpath, mode: str):
         cmd += [
             f"--minlength={job.config.MINLENGTH}",
             f"--progress={logfile_base}",
-            f"dev:{job.devpath}",
+            get_platform().resolve_makemkv_disc_arg(job.devpath),
             track.track_number,
             rawpath,
         ]
@@ -900,45 +905,39 @@ def prep_mkv():
     Raises:
         UpdateKeyRunTimeError
     """
-    cmd = [
-        shutil.which("bash") or "/bin/bash",
-        os.path.join(cfg.arm_config["INSTALLPATH"], "scripts/update_key.sh"),
-    ]
+    platform = get_platform()
+    settings_path = platform.makemkv_settings_path()
+    perma_key = cfg.arm_config.get("MAKEMKV_PERMA_KEY") or ""
     # if MAKEMKV_PERMA_KEY is populated, use it directly - no need to fetch the beta key,
     # so the network-specific fallback handling below doesn't apply here
-    if cfg.arm_config['MAKEMKV_PERMA_KEY'] is not None and cfg.arm_config['MAKEMKV_PERMA_KEY'] != "":
+    if perma_key:
         logging.debug("MAKEMKV_PERMA_KEY populated, using that...")
-        # add MAKEMKV_PERMA_KEY as an argument to the command
-        cmd += [cfg.arm_config['MAKEMKV_PERMA_KEY']]
-        try:
-            logging.info("Updating MakeMKV key...")
-            proc = subprocess.run(cmd, capture_output=True, check=True)
-            stdout = proc.stdout.decode("utf-8")
-            logging.debug(f"Command Output for update_key.sh: {stdout.splitlines()}")
-        except subprocess.CalledProcessError as err:
-            raise UpdateKeyRunTimeError(err.returncode, cmd, output=err.stdout.decode("utf-8")) from err
+        logging.info("Updating MakeMKV key...")
+        if not update_makemkv_key(settings_path, perma_key=perma_key):
+            raise UpdateKeyRunTimeError(
+                UpdateKeyErrorCodes.INVALID_MAKEMKV_SERIAL,
+                ["update_makemkv_key", str(settings_path), perma_key],
+            )
         return
 
-    try:
-        logging.info("Updating MakeMKV key...")
-        proc = subprocess.run(cmd, capture_output=True, check=True)
-        stdout = proc.stdout.decode("utf-8")
-        logging.debug(f"Command Output for update_key.sh: {stdout.splitlines()}")
-    except subprocess.CalledProcessError as err:
-        error_code = UpdateKeyErrorCodes(err.returncode)
+    logging.info("Updating MakeMKV key...")
+    if not update_makemkv_key(settings_path):
         # A URL_ERROR means the beta-key scrape source (forum.makemkv.com) was
         # unreachable - a transient network issue, not a problem with the key
         # itself. If we already have a working key on disk from a previous
         # successful update, fall back to it instead of aborting the whole
         # job. See: https://github.com/automatic-ripping-machine/automatic-ripping-machine/issues/1785
-        if error_code == UpdateKeyErrorCodes.URL_ERROR and _makemkv_key_present():
+        if _makemkv_key_present():
             logging.warning(
                 "Failed to refresh the MakeMKV key due to a network error while "
                 "fetching the current beta key. A key already exists in "
                 "settings.conf, so continuing the job with it instead of aborting."
             )
             return
-        raise UpdateKeyRunTimeError(err.returncode, cmd, output=err.stdout.decode("utf-8"))
+        raise UpdateKeyRunTimeError(
+            UpdateKeyErrorCodes.URL_ERROR,
+            ["update_makemkv_key", str(settings_path)],
+        )
 
 
 def _makemkv_key_present():
@@ -950,13 +949,7 @@ def _makemkv_key_present():
     can be safely ignored in favor of the last-known-good key, rather than
     treating it the same as a genuinely invalid/rejected key.
     """
-    settings_file = "/home/arm/.MakeMKV/settings.conf"
-    try:
-        with open(settings_file) as settings:
-            contents = settings.read()
-    except OSError:
-        return False
-    return re.search(r'app_Key\s*=\s*"[A-Z]-.+"', contents) is not None
+    return key_is_present(get_platform().makemkv_settings_path())
 
 
 def progress_log(job):
@@ -1228,8 +1221,11 @@ def run(options, select):
         raise TypeError(options)
     if not isinstance(select, OutputType):
         raise TypeError(select)
-    # Check makemkvcon path, resolves baremetal unique install issues
-    makemkvcon_path = shutil.which("makemkvcon")
+    # Check makemkvcon path, resolves baremetal and macOS MakeMKV.app install issues
+    binary = get_platform().resolve_makemkv_binary()
+    if binary is None:
+        raise FileNotFoundError("makemkvcon binary not found")
+    makemkvcon_path = str(binary)
     # robot process of makemkvcon with
     cmd = [
         makemkvcon_path,

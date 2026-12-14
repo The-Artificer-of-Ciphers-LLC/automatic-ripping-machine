@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import logging
 import os
 import plistlib
@@ -22,6 +23,7 @@ from arm.platform.base import (
 )
 
 _DISK_DEV_RE = re.compile(r"^(?:/dev/)?r?(disk\d+(?:s\d+)?)$")
+_MAKEMKV_FLIST_RE = re.compile(r"^\s*(\d+)\s*:\s*[^,]+,\s*([^,\s]+)")
 _MAKEMKV_APP_BIN = Path("/Applications/MakeMKV.app/Contents/MacOS/makemkvcon")
 _IOREG_CLASSES: tuple[tuple[str, tuple[bool, bool, bool]], ...] = (
     ("IOBDBlockStorageDevice", (True, True, True)),
@@ -145,6 +147,38 @@ def _classify_mountpoint(mountpoint: Path, media_type: str) -> str:
     if "BD" in media_type.upper():
         return "bluray"
     return "data"
+
+
+def _run_makemkv_probe(cmd: list[str]) -> str:
+    """Run a MakeMKV discovery command and return decoded stdout, or '' on failure."""
+    try:
+        raw = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError) as err:
+        logging.debug("MakeMKV probe %s failed: %s", cmd, err)
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace")
+    return str(raw)
+
+
+def _parse_makemkv_drv_output(output: str, targets: set[str]) -> Optional[str]:
+    """Extract 'disc:<idx>' from `makemkvcon -r --cache=1 info disc:9999` DRV lines."""
+    for line in output.splitlines():
+        if not line.startswith("DRV:"):
+            continue
+        for row in csv.reader([line[4:]]):
+            if len(row) >= 7 and row[0].strip().isdigit() and row[6].strip() in targets:
+                return f"disc:{int(row[0].strip())}"
+    return None
+
+
+def _parse_makemkv_f_list_output(output: str, targets: set[str]) -> Optional[str]:
+    """Extract 'disc:<idx>' from `makemkvcon f --list` output."""
+    for line in output.splitlines():
+        match = _MAKEMKV_FLIST_RE.match(line)
+        if match and match.group(2).strip() in targets:
+            return f"disc:{int(match.group(1))}"
+    return None
 
 
 class MacOSPlatform:
@@ -294,10 +328,23 @@ class MacOSPlatform:
         return Path(found) if found else None
 
     def resolve_makemkv_disc_arg(self, devpath: str) -> str:
-        """Map a device path to MakeMKV's disc:<n> or dev:<path> argument (Task 4)."""
+        """Map a device path to MakeMKV's disc:<n> argument via makemkvcon, or dev:<raw_dev>."""
         if devpath.startswith(("dev:", "disc:")):
             return devpath
-        _, raw_dev = normalize_device_path(devpath)
+        block_dev, raw_dev = normalize_device_path(devpath)
+        targets = {raw_dev, block_dev}
+        binary = str(self.resolve_makemkv_binary() or "makemkvcon")
+
+        drv_output = _run_makemkv_probe([binary, "-r", "--cache=1", "info", "disc:9999"])
+        if drv_output:
+            if disc_arg := _parse_makemkv_drv_output(drv_output, targets):
+                return disc_arg
+
+        flist_output = _run_makemkv_probe([binary, "f", "--list"])
+        if flist_output:
+            if disc_arg := _parse_makemkv_f_list_output(flist_output, targets):
+                return disc_arg
+
         return f"dev:{raw_dev}"
 
     def makemkv_settings_path(self) -> Path:
