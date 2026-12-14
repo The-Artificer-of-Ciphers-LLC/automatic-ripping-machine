@@ -94,3 +94,51 @@ def test_cli_full_init_config_doctor_drives_jobs_eject_lifecycle(tmp_path):
     assert "Traceback" not in eject_res.stderr
     assert "Traceback" not in eject_res.stdout
     assert signal.SIGINT is not None
+
+
+def test_arm_package_has_no_undefined_names_hidden_by_noqa():
+    """Ensure file-wide `# flake8: noqa` comments never hide F821 undefined names."""
+    res = subprocess.run(
+        [sys.executable, "-m", "flake8", "--disable-noqa", "--select=F821,F822,F823,E999", "arm"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_identify_dvd_runs_cleanly_on_video_ts_fixture(monkeypatch, tmp_path):
+    """Exercise real identify_dvd() path (pydvdid, sys.platform, lsdvd invocation) on a fixture."""
+    from types import SimpleNamespace
+    import urllib.request
+    import arm.config.config as cfg_mod
+    from arm.ripper import identify
+
+    mount_dir = tmp_path / "BABY_NEPTUNE"
+    video_ts = mount_dir / "VIDEO_TS"
+    video_ts.mkdir(parents=True)
+    (video_ts / "VIDEO_TS.IFO").write_bytes(b"DVDVIDEO-VMG" + b"\x00" * 32)
+
+    monkeypatch.setitem(cfg_mod.arm_config, "METADATA_PROVIDER", "omdb")
+    monkeypatch.setitem(cfg_mod.arm_config, "OMDB_API_KEY", "")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: (_ for _ in ()).throw(OSError("offline")))
+    monkeypatch.setattr(identify.utils, "database_updater", lambda *a, **kw: True)
+    monkeypatch.setattr(identify, "arm_subprocess", lambda cmd: "")
+
+    job = SimpleNamespace(
+        label="BABY_NEPTUNE",
+        mountpoint=str(mount_dir),
+        devpath="/dev/disk20",
+        crc_id=None,
+        title=None,
+        year=None,
+        has_track_99=False,
+        hasnicetitle=False,
+        video_type=None,
+        imdb_id=None,
+        poster_url=None,
+        pretty_table=lambda: "",
+    )
+    identify.identify_dvd(job)
+    assert job.title == "BABY_NEPTUNE"

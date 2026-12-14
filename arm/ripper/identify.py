@@ -2,6 +2,7 @@
 """Identification of dvd/bluray"""
 
 import os
+import sys
 import logging
 import urllib
 import re
