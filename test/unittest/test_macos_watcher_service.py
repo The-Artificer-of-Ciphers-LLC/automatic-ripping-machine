@@ -331,3 +331,52 @@ def test_start_web_ui_thread_uses_runui_startup_get_host_and_waitress(monkeypatc
         ("startup", fake_app),
         ("serve", (fake_app, "127.0.0.1", 8181, 40)),
     ]
+
+
+def test_wrap_da_callback_creates_pyobjc_closures_on_darwin():
+    """_wrap_da_callback passes through mocks and creates PyObjC closures for DiskArbitration."""
+    from arm.platform.macos_watcher import _wrap_da_callback
+
+    def plain_fn(*_args):
+        return None
+
+    assert _wrap_da_callback(lambda *_a: None, plain_fn) is plain_fn
+
+    if sys.platform != "darwin":
+        return
+
+    import DiskArbitration as DA
+
+    for reg_fn in (
+        DA.DARegisterDiskAppearedCallback,
+        DA.DARegisterDiskDescriptionChangedCallback,
+        DA.DARegisterDiskDisappearedCallback,
+    ):
+        def cb(*_args):
+            return None
+
+        wrapped = _wrap_da_callback(reg_fn, cb)
+        assert hasattr(wrapped, "pyobjc_closure")
+
+
+def test_polling_watcher_skips_empty_tray_placeholders(monkeypatch):
+    """watch_drives_polling ignores drutil:/ioreg: placeholders without /dev/diskN."""
+    from arm.platform.macos_watcher import watch_drives_polling
+
+    stop_event = threading.Event()
+    calls = 0
+
+    class FakePlatform:
+        def list_optical_drives(self):
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                stop_event.set()
+            return [OpticalDriveInfo(devpath="drutil:1", raw_devpath="")]
+
+        def get_tray_status(self, _devpath):
+            raise AssertionError("Should not query get_tray_status for drutil:1 placeholder")
+
+    monkeypatch.setattr("arm.platform.macos_watcher.MacOSPlatform", FakePlatform)
+    events = list(watch_drives_polling(stop_event, interval=0.0))
+    assert events == []

@@ -102,6 +102,17 @@ def _is_optical_disk(da_mod: Any, disk_ref: Any, desc: Any) -> bool:
     return False
 
 
+def _wrap_da_callback(register_fn: Any, fn: Callable[..., None]) -> Any:
+    """Wrap a DiskArbitration callback with ``objc.callbackFor`` when PyObjC metadata is present."""
+    if not hasattr(register_fn, "__metadata__"):
+        return fn
+    try:
+        import objc  # type: ignore[import-not-found]
+    except ImportError:
+        return fn
+    return objc.callbackFor(register_fn)(fn)
+
+
 def watch_drives_diskarbitration(
     stop_event: threading.Event,
     debouncer: Optional[DiscEventDebouncer] = None,
@@ -160,14 +171,18 @@ def watch_drives_diskarbitration(
             )
         )
 
+    on_appeared = _wrap_da_callback(DA.DARegisterDiskAppearedCallback, _on_appeared_or_changed)
+    on_changed = _wrap_da_callback(DA.DARegisterDiskDescriptionChangedCallback, _on_description_changed)
+    on_disappeared = _wrap_da_callback(DA.DARegisterDiskDisappearedCallback, _on_disappeared)
+
     session = DA.DASessionCreate(CF.kCFAllocatorDefault)
     if session is None:
         raise RuntimeError("Failed to create DiskArbitration session")
     runloop = CF.CFRunLoopGetCurrent()
     DA.DASessionScheduleWithRunLoop(session, runloop, CF.kCFRunLoopDefaultMode)
-    DA.DARegisterDiskAppearedCallback(session, None, _on_appeared_or_changed, None)
-    DA.DARegisterDiskDescriptionChangedCallback(session, None, None, _on_description_changed, None)
-    DA.DARegisterDiskDisappearedCallback(session, None, _on_disappeared, None)
+    DA.DARegisterDiskAppearedCallback(session, None, on_appeared, None)
+    DA.DARegisterDiskDescriptionChangedCallback(session, None, None, on_changed, None)
+    DA.DARegisterDiskDisappearedCallback(session, None, on_disappeared, None)
 
     try:
         while not stop_event.is_set():
@@ -175,7 +190,7 @@ def watch_drives_diskarbitration(
             while events:
                 yield events.popleft()
     finally:
-        for cb in (_on_appeared_or_changed, _on_description_changed, _on_disappeared):
+        for cb in (on_appeared, on_changed, on_disappeared):
             try:
                 DA.DAUnregisterCallback(session, cb, None)
             except Exception:  # pragma: no cover - defensive cleanup
@@ -196,7 +211,11 @@ def watch_drives_polling(
 
     while not stop_event.is_set():
         drives = plat.list_optical_drives()
+        seen_devs: set[str] = set()
         for drive in drives:
+            if not drive.devpath.startswith("/dev/"):
+                continue
+            seen_devs.add(drive.devpath)
             has_disc = plat.get_tray_status(drive.devpath) == CDS.DISC_OK
             was_present = prev_present.get(drive.devpath, False)
             if has_disc and not was_present:
@@ -215,6 +234,10 @@ def watch_drives_polling(
                     raw_devpath=drive.raw_devpath,
                 )
             prev_present[drive.devpath] = has_disc
+
+        for old_dev in list(prev_present):
+            if old_dev not in seen_devs and prev_present.pop(old_dev, False):
+                yield DiscEvent(event_type="removed", devpath=old_dev, raw_devpath="")
 
         if stop_event.wait(interval):
             break
