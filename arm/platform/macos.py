@@ -473,6 +473,14 @@ class MacOSPlatform:
         return None
 
     def watch_drives(self, stop_event: threading.Event) -> Iterator[DiscEvent]:
-        """Yield drive/disc events until stop_event is set (Milestone 3 Task 4)."""
-        del stop_event
-        return iter(())
+        """Yield drive/disc events via DiskArbitration, falling back to polling."""
+        from arm.platform.macos_watcher import (
+            watch_drives_diskarbitration,
+            watch_drives_polling,
+        )
+
+        try:
+            yield from watch_drives_diskarbitration(stop_event)
+        except (ImportError, RuntimeError) as err:
+            logging.debug("DiskArbitration unavailable (%s); falling back to polling", err)
+            yield from watch_drives_polling(stop_event)
