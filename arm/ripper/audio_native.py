@@ -236,7 +236,11 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
     if getattr(job, "disctype", "music") != "music":
         return False
 
-    audio_format = (cfg.arm_config.get("AUDIO_FORMAT") or "flac").strip().lower()
+    audio_format = (
+        getattr(getattr(job, "config", None), "AUDIO_FORMAT", None)
+        or cfg.arm_config.get("AUDIO_FORMAT")
+        or "flac"
+    ).strip().lower()
     if audio_format not in _FORMAT_EXTENSIONS:
         err = f"Unsupported AUDIO_FORMAT: {audio_format!r}"
         logging.error(err)

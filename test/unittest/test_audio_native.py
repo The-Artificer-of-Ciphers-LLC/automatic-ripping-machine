@@ -234,3 +234,189 @@ def test_rip_music_routes_by_platform_and_config(monkeypatch):
     monkeypatch.setattr(utils.subprocess, "check_output", lambda *a, **kw: b"Finished.")
     assert utils.rip_music(job, "music.log") is True
     native_mock.assert_not_called()
+
+
+def test_tag_audio_file_flac_with_and_without_cover(tmp_path, monkeypatch):
+    from arm.ripper import audio_native
+
+    class FakeFlac(dict):
+        def __init__(self, path):
+            super().__init__()
+            self.path = path
+            self.pictures = []
+            self.saved = False
+
+        def add_picture(self, pic):
+            self.pictures.append(pic)
+
+        def save(self):
+            self.saved = True
+
+    instances = []
+
+    def make_flac(path):
+        obj = FakeFlac(path)
+        instances.append(obj)
+        return obj
+
+    monkeypatch.setattr(audio_native, "FLAC", make_flac)
+
+    f_with_art = tmp_path / "01.flac"
+    audio_native.tag_audio_file(
+        f_with_art,
+        audio_format="flac",
+        track_title="Track One",
+        artist="Artist A",
+        album="Album B",
+        track_number=1,
+        total_tracks=10,
+        year="2024",
+        cover_art=(b"\x89PNGdata", "image/png"),
+    )
+    flac_obj = instances[0]
+    assert flac_obj["TITLE"] == "Track One"
+    assert flac_obj["ARTIST"] == "Artist A"
+    assert flac_obj["ALBUM"] == "Album B"
+    assert flac_obj["TRACKNUMBER"] == "1"
+    assert flac_obj["TRACKTOTAL"] == "10"
+    assert flac_obj["DATE"] == "2024"
+    assert len(flac_obj.pictures) == 1
+    assert flac_obj.pictures[0].mime == "image/png"
+    assert flac_obj.pictures[0].data == b"\x89PNGdata"
+    assert flac_obj.saved is True
+
+    f_no_art = tmp_path / "02.flac"
+    audio_native.tag_audio_file(
+        f_no_art,
+        audio_format="flac",
+        track_title="Track Two",
+        artist="Artist A",
+        album="Album B",
+        track_number=2,
+        total_tracks=10,
+        year="",
+        cover_art=None,
+    )
+    assert len(instances[1].pictures) == 0
+    assert "DATE" not in instances[1]
+    assert instances[1].saved is True
+
+
+def test_tag_audio_file_mp3_with_and_without_cover(tmp_path, monkeypatch):
+    from arm.ripper import audio_native
+
+    class FakeTags(dict):
+        def add(self, frame):
+            self[frame.FrameID] = frame
+
+    class FakeMP3:
+        def __init__(self, path, ID3=None):
+            self.path = path
+            self.tags = None
+            self.saved = False
+
+        def add_tags(self):
+            self.tags = FakeTags()
+
+        def save(self):
+            self.saved = True
+
+    instances = []
+
+    def make_mp3(path, ID3=None):
+        obj = FakeMP3(path, ID3=ID3)
+        instances.append(obj)
+        return obj
+
+    monkeypatch.setattr(audio_native, "MP3", make_mp3)
+
+    audio_native.tag_audio_file(
+        tmp_path / "01.mp3",
+        audio_format="mp3",
+        track_title="Song",
+        artist="Band",
+        album="Record",
+        track_number=3,
+        total_tracks=12,
+        year="1999",
+        cover_art=(b"\xff\xd8\xffJPEG", "image/jpeg"),
+    )
+    mp3_obj = instances[0]
+    assert mp3_obj.tags["TIT2"].text == ["Song"]
+    assert mp3_obj.tags["TPE1"].text == ["Band"]
+    assert mp3_obj.tags["TALB"].text == ["Record"]
+    assert mp3_obj.tags["TRCK"].text == ["3/12"]
+    assert [str(t) for t in mp3_obj.tags["TDRC"].text] == ["1999"]
+    assert mp3_obj.tags["APIC"].mime == "image/jpeg"
+    assert mp3_obj.tags["APIC"].data == b"\xff\xd8\xffJPEG"
+    assert mp3_obj.saved is True
+
+    audio_native.tag_audio_file(
+        tmp_path / "02.mp3",
+        audio_format="mp3",
+        track_title="Song 2",
+        artist="Band",
+        album="Record",
+        track_number=4,
+        total_tracks=12,
+        cover_art=None,
+    )
+    assert "APIC" not in instances[1].tags
+    assert "TDRC" not in instances[1].tags
+    assert instances[1].saved is True
+
+
+@pytest.mark.parametrize(
+    ("audio_format", "cover_art", "expected_fmt"),
+    [
+        ("alac", (b"\x89PNGdata", "image/png"), "png"),
+        ("aac", (b"\xff\xd8\xffJPEG", "image/jpeg"), "jpeg"),
+        ("aac", None, None),
+    ],
+)
+def test_tag_audio_file_mp4_formats(tmp_path, monkeypatch, audio_format, cover_art, expected_fmt):
+    from mutagen.mp4 import MP4Cover
+    from arm.ripper import audio_native
+
+    class FakeMP4(dict):
+        def __init__(self, path):
+            super().__init__()
+            self.path = path
+            self.saved = False
+
+        def save(self):
+            self.saved = True
+
+    instances = []
+
+    def make_mp4(path):
+        obj = FakeMP4(path)
+        instances.append(obj)
+        return obj
+
+    monkeypatch.setattr(audio_native, "MP4", make_mp4)
+
+    audio_native.tag_audio_file(
+        tmp_path / "01.m4a",
+        audio_format=audio_format,
+        track_title="M4A Track",
+        artist="M4A Artist",
+        album="M4A Album",
+        track_number=1,
+        total_tracks=8,
+        year="2025",
+        cover_art=cover_art,
+    )
+    mp4_obj = instances[0]
+    assert mp4_obj["\xa9nam"] == ["M4A Track"]
+    assert mp4_obj["\xa9ART"] == ["M4A Artist"]
+    assert mp4_obj["\xa9alb"] == ["M4A Album"]
+    assert mp4_obj["trkn"] == [(1, 8)]
+    assert mp4_obj["\xa9day"] == ["2025"]
+    assert mp4_obj.saved is True
+    if expected_fmt == "png":
+        assert mp4_obj["covr"][0].imageformat == MP4Cover.FORMAT_PNG
+    elif expected_fmt == "jpeg":
+        assert mp4_obj["covr"][0].imageformat == MP4Cover.FORMAT_JPEG
+    else:
+        assert "covr" not in mp4_obj
