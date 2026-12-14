@@ -143,3 +143,29 @@ def test_lazy_proxies_load_abcde_and_apprise_when_present(tmp_path, monkeypatch)
 
     with pytest.raises(AttributeError):
         _ = cfg.does_not_exist_attr
+
+
+def test_partial_arm_yaml_on_darwin_uses_macos_defaults(tmp_path, monkeypatch):
+    import arm.config.config as cfg
+
+    monkeypatch.setattr(cfg.sys, "platform", "darwin")
+    cfg_file = tmp_path / "arm.yaml"
+    custom_completed = str(tmp_path / "custom-completed")
+    cfg_file.write_text(
+        f"ARM_NAME: MacMini\nCOMPLETED_PATH: {custom_completed}\n",
+        encoding="utf-8",
+    )
+
+    loaded = cfg.load_config(cfg_file)
+    mac_paths = cfg.default_config_paths("darwin")
+
+    assert loaded["ARM_NAME"] == "MacMini"
+    assert loaded["COMPLETED_PATH"] == custom_completed
+    assert loaded["DBFILE"] == str(mac_paths.db_file)
+    assert loaded["LOGPATH"].startswith(str(mac_paths.log_dir))
+    assert loaded["RAW_PATH"].startswith(str(mac_paths.raw_dir))
+    assert loaded["TRANSCODE_PATH"].startswith(str(mac_paths.transcode_dir))
+    assert loaded["ABCDE_CONFIG_FILE"] == str(mac_paths.abcde_conf)
+    assert loaded["APPRISE"] == str(mac_paths.apprise_yaml)
+    assert "/home/arm/" not in loaded["DBFILE"]
+    assert "/etc/arm/" not in loaded["ABCDE_CONFIG_FILE"]

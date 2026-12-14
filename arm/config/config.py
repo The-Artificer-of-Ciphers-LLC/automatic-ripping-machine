@@ -146,6 +146,7 @@ def _resolve_template_path(user_cfg: dict[str, Any]) -> Path:
 
 def _apply_darwin_defaults(merged: dict[str, Any], paths: ArmConfigPaths) -> None:
     merged["ABCDE_CONFIG_FILE"] = str(paths.abcde_conf)
+    merged["APPRISE"] = str(paths.apprise_yaml)
     merged["RAW_PATH"] = f"{paths.raw_dir}{os.sep}"
     merged["TRANSCODE_PATH"] = f"{paths.transcode_dir}{os.sep}"
     merged["COMPLETED_PATH"] = f"{paths.completed_dir}{os.sep}"
@@ -167,7 +168,7 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
 
     template_path = _resolve_template_path(user_cfg)
     merged = _load_yaml_dict(template_path) if template_path.is_file() else {}
-    if not user_exists and sys.platform == "darwin":
+    if sys.platform == "darwin":
         _apply_darwin_defaults(merged, default_config_paths("darwin"))
     merged.update(user_cfg)
 
