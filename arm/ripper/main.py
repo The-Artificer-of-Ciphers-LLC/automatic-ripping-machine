@@ -11,6 +11,7 @@ import time  # noqa: E402
 import datetime  # noqa: E402
 import re  # noqa: E402
 from argparse import Namespace
+from contextlib import ExitStack
 from importlib.util import find_spec
 from pathlib import Path
 from signal import signal, SIGTERM
@@ -29,6 +30,7 @@ from arm.ripper import (arm_ripper, identify, logger,  # noqa: E402
                         music_brainz, utils)
 from arm.ripper.ARMInfo import ARMInfo  # noqa E402
 from arm.core import constants  # noqa E402
+from arm.core.locks import DriveLockedError, acquire_drive_lock  # noqa E402
 import arm.db as arm_db  # noqa E402
 from arm.platform import get_platform  # noqa: E402
 from arm.ui.settings import DriveUtils as drive_utils  # noqa E402
@@ -36,6 +38,7 @@ from arm.ui.settings import DriveUtils as drive_utils  # noqa E402
 job: Optional[Job] = None
 args: Optional[Namespace] = None
 log_file: Optional[str] = None
+_drive_lock_stack: Optional[ExitStack] = None
 
 
 def entry():
@@ -178,6 +181,8 @@ def setup():
     # Get arguments from arg parser
     args = entry()
     devpath = f"/dev/{args.devpath}"
+    if _drive_lock_stack is not None:
+        _drive_lock_stack.enter_context(acquire_drive_lock(devpath))
     # Setup base logger - will log to <log directory>/arm.log, syslog & stdout
     # This will catch any permission errors
     arm_log = logger.create_early_logger(syslog=args.syslog)
@@ -250,56 +255,59 @@ def setup():
 
 def run():
     """Set up and process one disc, then record how the job ended."""
-    global job
+    global job, _drive_lock_stack
     job = None
     arm_db.init_db(f"sqlite:///{cfg.get_config()['DBFILE']}")
-    try:
-        setup()
-        main()
-    except utils.DriveEmptyException as error:
-        # Opening or ejecting the tray starts ARM too. Not a failure, so no
-        # "fatal error" notification.
-        logging.info(error)
-    except Exception as error:
-        logging.critical("A fatal error has occurred and ARM is exiting.")
-        print_stacktrace = (
-            logging.getLogger().getEffectiveLevel() == logging.DEBUG
-            or not isinstance(error, utils.RipperException)
-        )
-        logging.critical(error, exc_info=(error if print_stacktrace else None),)
+    with ExitStack() as lock_stack:
+        _drive_lock_stack = lock_stack
+        try:
+            setup()
+            main()
+        except (utils.DriveEmptyException, DriveLockedError) as error:
+            # Opening or ejecting the tray starts ARM too, and a locked drive
+            # means another ARM instance is already processing it.
+            logging.info(error)
+        except Exception as error:
+            logging.critical("A fatal error has occurred and ARM is exiting.")
+            print_stacktrace = (
+                logging.getLogger().getEffectiveLevel() == logging.DEBUG
+                or not isinstance(error, utils.RipperException)
+            )
+            logging.critical(error, exc_info=(error if print_stacktrace else None),)
 
-        if job:
-            utils.notify(
-                job,
-                constants.NOTIFY_TITLE,
-                f"ARM encountered a fatal error processing {job.title}. "
-                f"Check the logs for more details. {error}"
-            )
-            job.status = JobState.FAILURE.value
-            job.errors = str(error)
-        else:
-            utils.notify(
-                None,
-                constants.NOTIFY_TITLE,
-                f"ARM encountered a fatal error during job setup. "
-                f"Check the logs for more details. {error}"
-            )
-        # Possibly add cleanup section here for failed job files
-    else:
-        if job:
-            job.status = JobState.SUCCESS.value
-    finally:
-        if job:
-            job.eject()  # each job stores its eject status, so it is safe to call.
-            job.stop_time = datetime.datetime.now()
-            if job.start_time:
-                job_length = job.stop_time - job.start_time
-                minutes, seconds = divmod(job_length.seconds + job_length.days * 86400, 60)
-                hours, minutes = divmod(minutes, 60)
-                job.job_length = f'{hours:d}:{minutes:02d}:{seconds:02d}'
+            if job:
+                utils.notify(
+                    job,
+                    constants.NOTIFY_TITLE,
+                    f"ARM encountered a fatal error processing {job.title}. "
+                    f"Check the logs for more details. {error}"
+                )
+                job.status = JobState.FAILURE.value
+                job.errors = str(error)
             else:
-                job.job_length = "0:00:00"
-            arm_db.get_session().commit()
+                utils.notify(
+                    None,
+                    constants.NOTIFY_TITLE,
+                    f"ARM encountered a fatal error during job setup. "
+                    f"Check the logs for more details. {error}"
+                )
+            # Possibly add cleanup section here for failed job files
+        else:
+            if job:
+                job.status = JobState.SUCCESS.value
+        finally:
+            _drive_lock_stack = None
+            if job:
+                job.eject()  # each job stores its eject status, so it is safe to call.
+                job.stop_time = datetime.datetime.now()
+                if job.start_time:
+                    job_length = job.stop_time - job.start_time
+                    minutes, seconds = divmod(job_length.seconds + job_length.days * 86400, 60)
+                    hours, minutes = divmod(minutes, 60)
+                    job.job_length = f'{hours:d}:{minutes:02d}:{seconds:02d}'
+                else:
+                    job.job_length = "0:00:00"
+                arm_db.get_session().commit()
 
 
 if __name__ == "__main__":

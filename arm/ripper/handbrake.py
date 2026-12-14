@@ -8,32 +8,81 @@ import logging
 import subprocess
 import re
 import shlex
+import time
 import arm.config.config as cfg
 
+from arm.core.progress import JobProgressReporter
 from arm.ripper import utils
 from arm.ui import app, db  # noqa E402
 from arm.models.job import JobState
 
 PROCESS_COMPLETE = "Handbrake processing complete"
+_HB_PROGRESS_RE = re.compile(r"Encoding: task \d+ of \d+, (\d{1,3}\.\d{2}) %.*?ETA ([\dhms]+)")
 
 
-def run_handbrake_command(cmd, track=None, track_number=None):
+def _tail_handbrake_progress(logfile, offset: int, progress_reporter, current_track) -> int:
+    """Read newly appended HandBrake log lines and emit progress updates."""
+    if not logfile or not os.path.exists(logfile):
+        return offset
+    try:
+        with open(logfile, "r", encoding="utf-8", errors="replace") as fh:
+            fh.seek(offset)
+            chunk = fh.read()
+            new_offset = fh.tell()
+    except OSError:
+        return offset
+    matches = list(_HB_PROGRESS_RE.finditer(chunk))
+    if matches:
+        last = matches[-1]
+        progress_reporter.update(
+            stage="transcoding",
+            percent=float(last.group(1)),
+            eta=last.group(2),
+            current_track=current_track,
+        )
+    return new_offset
+
+
+def run_handbrake_command(
+    cmd,
+    track=None,
+    track_number=None,
+    progress_reporter=None,
+    logfile=None,
+    current_track=None,
+):
     """
     Execute a HandBrake command and handle errors consistently.
 
     :param cmd: The HandBrake command to execute
     :param track: Optional track object to update status
     :param track_number: Optional track number for error messages
+    :param progress_reporter: Optional JobProgressReporter instance
+    :param logfile: Optional HandBrake logfile path for progress tailing
+    :param current_track: Optional track label for progress updates
     :return: Output from HandBrake command
     :raises subprocess.CalledProcessError: If HandBrake fails
     """
     logging.debug(f"Sending command: {cmd}")
 
     try:
-        hand_brake_output = subprocess.check_output(
-            cmd,
-            shell=True
-        ).decode("utf-8")
+        if progress_reporter is None:
+            hand_brake_output = subprocess.check_output(
+                cmd,
+                shell=True
+            ).decode("utf-8")
+        else:
+            progress_reporter.update(stage="transcoding", percent=0.0, current_track=current_track, force=True)
+            offset = os.path.getsize(logfile) if logfile and os.path.exists(logfile) else 0
+            proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            while proc.poll() is None:
+                offset = _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
+                time.sleep(0.5)
+            hand_brake_output = proc.stdout.read() if proc.stdout else ""
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, cmd, output=hand_brake_output)
+            _tail_handbrake_progress(logfile, offset, progress_reporter, current_track)
+            progress_reporter.update(stage="transcoding", percent=100.0, current_track=current_track, force=True)
         logging.debug(f"Handbrake exit code: {hand_brake_output}")
         if track:
             track.status = "success"
@@ -131,8 +180,9 @@ def handbrake_main_feature(srcpath, basepath, logfile, job):
     hb_args, hb_preset = correct_hb_settings(job)
     cmd = build_handbrake_command(srcpath, filepathname, hb_preset, hb_args, logfile, main_feature=True)
 
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
     try:
-        run_handbrake_command(cmd, track)
+        run_handbrake_command(cmd, track, progress_reporter=reporter, logfile=logfile, current_track="1/1")
         logging.info("Handbrake call successful")
     except subprocess.CalledProcessError:
         job.errors = track.error
@@ -160,6 +210,7 @@ def handbrake_all(srcpath, basepath, logfile, job):
 
     hb_args, hb_preset = correct_hb_settings(job)
     get_track_info(srcpath, job)
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
 
     logging.debug(f"Total number of tracks is {job.no_of_titles}")
 
@@ -193,7 +244,14 @@ def handbrake_all(srcpath, basepath, logfile, job):
                                           track_number=track.track_number)
 
             try:
-                run_handbrake_command(cmd, track, track.track_number)
+                run_handbrake_command(
+                    cmd,
+                    track,
+                    track.track_number,
+                    progress_reporter=reporter,
+                    logfile=logfile,
+                    current_track=f"{track.track_number}/{job.no_of_titles}",
+                )
             except subprocess.CalledProcessError:
                 db.session.commit()
                 raise
@@ -261,8 +319,12 @@ def handbrake_mkv(srcpath, basepath, logfile, job):
     logging.info("Starting Handbrake for MKV files.")
     hb_args, hb_preset = correct_hb_settings(job)
 
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
+    mkv_files = os.listdir(srcpath)
+    total_files = len(mkv_files)
+
     # This will fail if the directory raw gets deleted
-    for files in os.listdir(srcpath):
+    for idx, files in enumerate(mkv_files, start=1):
         srcpathname = os.path.join(srcpath, files)
         destfile = os.path.splitext(files)[0]
         # MakeMKV always saves in mkv we need to update the db with the new filename
@@ -280,7 +342,12 @@ def handbrake_mkv(srcpath, basepath, logfile, job):
         logging.info(f"Transcoding file {shlex.quote(files)} to {shlex.quote(filepathname)}")
 
         cmd = build_handbrake_command(srcpathname, filepathname, hb_preset, hb_args, logfile)
-        run_handbrake_command(cmd)
+        run_handbrake_command(
+            cmd,
+            progress_reporter=reporter,
+            logfile=logfile,
+            current_track=f"{idx}/{total_files}",
+        )
 
     logging.info(PROCESS_COMPLETE)
     logging.debug(f"\n\r{job.pretty_table()}")

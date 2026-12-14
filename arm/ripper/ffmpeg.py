@@ -9,6 +9,7 @@ import json
 import re
 import arm.config.config as cfg
 
+from arm.core.progress import JobProgressReporter
 from arm.ripper import utils
 from arm.ui import app, db  # noqa E402
 from arm.models.job import JobState
@@ -498,6 +499,9 @@ def run_transcode_cmd(src_file, out_file, job, ff_pre_args="", ff_post_args=""):
     logging.debug(f"FFMPEG command: {cmd}")
 
     # Execute the ffmpeg command and capture progress
+    track_name = os.path.basename(src_file)
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
+    reporter.update(stage="transcoding", percent=0.0, current_track=track_name, force=True)
     process = subprocess.Popen(shlex.split(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                universal_newlines=True, bufsize=1)
 
@@ -513,6 +517,7 @@ def run_transcode_cmd(src_file, out_file, job, ff_pre_args="", ff_post_args=""):
                         # Clamp percentage between 0 and 100
                         percentage = max(0, min(100, percentage))
                         logging.info(f"ARM: Transcoding progress: {percentage:.2f}%")
+                        reporter.update(stage="transcoding", percent=percentage, current_track=track_name)
                     except ValueError:
                         pass
         else:
@@ -527,6 +532,7 @@ def run_transcode_cmd(src_file, out_file, job, ff_pre_args="", ff_post_args=""):
                     percentage = (out_time_us / total_duration) * 100
                     percentage = max(0, min(100, percentage))
                     logging.info(f"ARM: {line.strip()} - {percentage:.2f}%")
+                    reporter.update(stage="transcoding", percent=percentage, current_track=track_name)
             else:
                 logging.debug(line.strip())
 
@@ -534,3 +540,5 @@ def run_transcode_cmd(src_file, out_file, job, ff_pre_args="", ff_post_args=""):
 
     if process.returncode != 0:
         raise subprocess.CalledProcessError(process.returncode, cmd)
+
+    reporter.update(stage="transcoding", percent=100.0, current_track=track_name, force=True)

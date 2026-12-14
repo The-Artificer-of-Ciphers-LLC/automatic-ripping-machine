@@ -87,6 +87,17 @@ def process_logfile(logfile, job, job_results):
         :param job_results: the {} of
         :return: should be dict for the json api
     """
+    if getattr(job, "progress_percent", None) is not None:
+        pct = float(job.progress_percent)
+        job.progress = job_results["progress"] = f"{pct:.2f}"
+        job.progress_round = job_results["progress_round"] = int(pct)
+        job.eta = job_results["eta"] = getattr(job, "eta", None) or "Unknown"
+        job.stage = job_results["stage"] = getattr(job, "stage", None) or "Unknown"
+        current_track = getattr(job, "current_track", None)
+        if current_track:
+            job_results["current_track"] = current_track
+        return job_results
+
     app.logger.debug(f"Disc Type: {job.disctype}, Status: {job.status}")
     if job.disctype in {"dvd", "bluray"}:
         if job.status == JobState.VIDEO_RIPPING.value:

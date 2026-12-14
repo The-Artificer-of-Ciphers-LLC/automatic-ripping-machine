@@ -18,6 +18,7 @@ import subprocess
 from time import sleep, time
 
 import arm.config.config as cfg
+from arm.core.progress import JobProgressReporter
 from arm.models import SystemDrives, Track
 from arm.models.job import JobState
 from arm.platform import get_platform
@@ -656,7 +657,8 @@ def makemkv_backup(job, rawpath):
         rawpath,
     ]
     logging.info("Backing up disc")
-    collections.deque(run(cmd, OutputType.MSG), maxlen=0)
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
+    collections.deque(run(cmd, OutputType.MSG, progress_reporter=reporter, stage="ripping"), maxlen=0)
 
 
 def makemkv_mkv(job, rawpath):
@@ -713,7 +715,8 @@ def makemkv_mkv(job, rawpath):
             f"--minlength={job.config.MINLENGTH}",
         ]
         logging.info("Process all tracks from disc.")
-        collections.deque(run(cmd, OutputType.MSG), maxlen=0)
+        reporter = JobProgressReporter(getattr(job, "job_id", None))
+        collections.deque(run(cmd, OutputType.MSG, progress_reporter=reporter, stage="ripping"), maxlen=0)
     else:
         process_single_tracks(job, rawpath, 'auto')
 
@@ -798,7 +801,11 @@ def rip_mainfeature(job, track, rawpath):
     ]
     logging.info("Ripping main feature")
     # Possibly update db to say track was ripped
-    collections.deque(run(cmd, OutputType.MSG), maxlen=0)
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
+    collections.deque(
+        run(cmd, OutputType.MSG, progress_reporter=reporter, stage="ripping", current_track="1/1"),
+        maxlen=0,
+    )
 
 
 def process_single_tracks(job, rawpath, mode: str):
@@ -864,7 +871,12 @@ def process_single_tracks(job, rawpath, mode: str):
                 f.write(f"\nBINF:{int(time())},{process_index},{len(tracks_to_process)},0000")
 
         logging.debug("Starting to rip single track.")
-        collections.deque(run(cmd, OutputType.MSG), maxlen=0)
+        reporter = JobProgressReporter(getattr(job, "job_id", None))
+        track_label = f"{process_index}/{len(tracks_to_process)}"
+        collections.deque(
+            run(cmd, OutputType.MSG, progress_reporter=reporter, stage="ripping", current_track=track_label),
+            maxlen=0,
+        )
         process_index += 1
 
 
@@ -1205,13 +1217,36 @@ class MakeMKVOutputChecker:
         return self.data
 
 
-def run(options, select):
+def _report_makemkv_progress(msg_type, data, progress_reporter, current_stage, current_track, start_ts):
+    """Forward MakeMKV PRGC/PRGV messages to ``JobProgressReporter``."""
+    if progress_reporter is None:
+        return current_stage
+    if msg_type == OutputType.PRGC:
+        return getattr(data, "name", None) or current_stage
+    if msg_type == OutputType.PRGV and getattr(data, "maximum", 0) > 0:
+        raw_val = data.total if getattr(data, "total", 0) > 0 else data.current
+        percent = (raw_val / data.maximum) * 100.0
+        eta = None
+        if percent > 0:
+            elapsed = max(0.0, time() - start_ts)
+            remaining = max(0, int((elapsed * (100.0 - percent)) / percent))
+            hours, rem = divmod(remaining, 3600)
+            mins, secs = divmod(rem, 60)
+            eta = f"{hours:02d}h{mins:02d}m{secs:02d}s"
+        progress_reporter.update(stage=current_stage, percent=percent, eta=eta, current_track=current_track)
+    return current_stage
+
+
+def run(options, select, progress_reporter=None, stage="ripping", current_track=None):
     """
     Run makemkv with input cli options and yield selected messages
 
     Parameters:
         options (list): makemkvcon cli options
         select (OutputType): output Message Type(s)
+        progress_reporter (JobProgressReporter | None): optional progress reporter
+        stage (str): stage name for progress updates
+        current_track (str | None): track label for progress updates
     Yields:
         dataclasses of selected type
     Raises:
@@ -1234,6 +1269,8 @@ def run(options, select):
     ]
     cmd += list(options)
     buffer = []
+    current_stage = stage
+    start_ts = time()
     logging.debug(f"command: '{' '.join(cmd)}'")
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
         logging.debug(f"PID {proc.pid}: command: '{' '.join(cmd)}'")
@@ -1250,6 +1287,9 @@ def run(options, select):
                 buffer.append(line)
                 continue
             logging.debug(data)
+            current_stage = _report_makemkv_progress(
+                msg_type, data, progress_reporter, current_stage, current_track, start_ts
+            )
             if msg_type in select:
                 yield data
     if proc.returncode:
@@ -1257,6 +1297,8 @@ def run(options, select):
     if buffer and proc.returncode:
         logging.warning(f"Cannot parse {len(buffer)} lines: {os.linesep.join(buffer)}")
         raise MakeMkvRuntimeError(proc.returncode, cmd, output=os.linesep.join(buffer))
+    if progress_reporter is not None:
+        progress_reporter.update(stage=current_stage, percent=100.0, current_track=current_track, force=True)
     logging.info("MakeMKV exits gracefully.")
 
 

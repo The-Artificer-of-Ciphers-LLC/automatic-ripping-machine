@@ -22,6 +22,7 @@ import apprise
 import psutil
 
 import arm.config.config as cfg
+from arm.core.progress import JobProgressReporter
 from arm.core.utils import clean_for_filename, get_local_ip  # noqa: F401
 from arm.platform import get_platform
 from arm.platform.macos import normalize_device_path
@@ -607,6 +608,8 @@ def rip_data(job):
     incomplete_filename = os.path.join(raw_path, str(job.label) + ext)
     make_dir(final_path)
     logging.info(f"Ripping data disc to: {incomplete_filename}")
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
+    reporter.update(stage="ripping", percent=0.0, current_track=str(job.label), force=True)
     try:
         if is_macos:
             cmd = _prepare_macos_data_rip(job, incomplete_filename, rip_method)
@@ -632,6 +635,7 @@ def rip_data(job):
             database_updater({"status": JobState.FAILURE.value, "errors": err}, job)
             return False
         logging.info("Data rip call successful")
+        reporter.update(stage="ripping", percent=100.0, current_track=str(job.label), force=True)
         success = True
     except (subprocess.CalledProcessError, OSError) as dd_error:
         if isinstance(dd_error, subprocess.CalledProcessError):

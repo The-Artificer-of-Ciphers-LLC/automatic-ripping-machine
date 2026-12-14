@@ -18,6 +18,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
 
 import arm.config.config as cfg
+from arm.core.progress import JobProgressReporter
 from arm.models.job import JobState
 from arm.platform import get_platform
 from arm.ripper.utils import database_updater
@@ -264,6 +265,8 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
     )
 
     database_updater({"status": JobState.AUDIO_RIPPING.value}, job)
+    reporter = JobProgressReporter(getattr(job, "job_id", None))
+    reporter.update(stage="ripping", percent=0.0, force=True)
     work_dir = Path(tempfile.mkdtemp(prefix=f"arm_audio_{getattr(job, 'job_id', 'job')}_", dir=raw_base))
 
     try:
@@ -306,6 +309,12 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
             dest_file = dest_dir / encoded_tmp.name
             shutil.move(str(encoded_tmp), str(dest_file))
             _mark_track_ripped(job, idx, dest_file)
+            reporter.update(
+                stage="encoding",
+                percent=(idx / total_tracks) * 100.0,
+                current_track=f"{idx}/{total_tracks}",
+                force=(idx == total_tracks),
+            )
 
         database_updater({"status": JobState.IDLE.value}, job)
         logging.info("Native audio rip completed: %s (%d tracks)", dest_dir, total_tracks)
