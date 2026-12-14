@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -37,12 +38,41 @@ _COMMON_LIB_DIRS = (
 
 
 def _run_quiet(cmd: list[str]) -> str:
-    """Run a diagnostic command and return trimmed output, or empty string on error."""
+    """Run a diagnostic command and return trimmed stdout, or empty string on error."""
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
-        return (proc.stdout or proc.stderr or "").strip()
+        if proc.returncode != 0:
+            return ""
+        return (proc.stdout or "").strip()
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def _is_quarantine_approved(raw_value: str) -> bool:
+    """Return True if a com.apple.quarantine xattr value has the Gatekeeper-approved bit (0x0040) set."""
+    token = raw_value.strip().split(";", 1)[0].strip()
+    if not token:
+        return False
+    try:
+        flags = int(token, 16)
+    except ValueError:
+        return False
+    return bool(flags & 0x0040)
+
+
+def _digihub_active_rules(raw_plist: str) -> list[str] | None:
+    """Parse ``defaults export com.apple.digihub -`` output and return active (non-Ignore) rule keys."""
+    try:
+        parsed = plistlib.loads(raw_plist.encode("utf-8"))
+    except (plistlib.InvalidFileException, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return sorted(
+        str(key)
+        for key, val in parsed.items()
+        if isinstance(val, dict) and val.get("action") != 1
+    )
 
 
 def _serialize_track(track: Track) -> dict[str, Any]:
@@ -536,29 +566,40 @@ class ArmService:
             results.append(_check("makemkv_bin", "warn", "makemkvcon not found"))
 
         settings_path = plat.makemkv_settings_path()
-        has_key = False
-        if settings_path.is_file():
-            try:
+        try:
+            if settings_path.is_file():
                 content = settings_path.read_text(encoding="utf-8", errors="replace")
                 has_key = "app_Key" in content
-            except OSError:
+            else:
                 has_key = False
-        results.append(
-            _check(
-                "makemkv_key",
-                "ok" if has_key else "warn",
-                f"app_Key configured in {settings_path}" if has_key else f"app_Key not found in {settings_path}",
+            results.append(
+                _check(
+                    "makemkv_key",
+                    "ok" if has_key else "warn",
+                    f"app_Key configured in {settings_path}" if has_key else f"app_Key not found in {settings_path}",
+                )
             )
-        )
+        except PermissionError:
+            results.append(_check("makemkv_key", "warn", f"Cannot read {settings_path} (permission denied)"))
+        except OSError:
+            results.append(_check("makemkv_key", "warn", f"app_Key not found in {settings_path}"))
 
         if sys.platform == "darwin":
             app_path = Path("/Applications/MakeMKV.app")
             if app_path.exists():
                 quarantine = _run_quiet(["xattr", "-p", "com.apple.quarantine", str(app_path)])
-                if quarantine:
-                    results.append(_check("makemkv_quarantine", "warn", "com.apple.quarantine attribute is set"))
-                else:
+                if not quarantine:
                     results.append(_check("makemkv_quarantine", "ok", "No quarantine attribute"))
+                elif _is_quarantine_approved(quarantine):
+                    results.append(_check("makemkv_quarantine", "ok", "Gatekeeper approved"))
+                else:
+                    results.append(
+                        _check(
+                            "makemkv_quarantine",
+                            "warn",
+                            "com.apple.quarantine attribute is set (open MakeMKV.app once)",
+                        )
+                    )
             else:
                 results.append(_check("makemkv_quarantine", "skip", "/Applications/MakeMKV.app not present"))
 
@@ -612,9 +653,17 @@ class ArmService:
         except OSError as exc:
             results.append(_check("tcc_volumes", "fail", f"/Volumes access error: {exc}"))
 
-        digihub = _run_quiet(["defaults", "read", "com.apple.digihub"])
-        if digihub:
-            results.append(_check("digihub", "warn", "com.apple.digihub has auto-launch rules configured"))
+        digihub = _run_quiet(["defaults", "export", "com.apple.digihub", "-"])
+        if not digihub:
+            results.append(_check("digihub", "ok", "No com.apple.digihub auto-launch rules detected"))
         else:
-            results.append(_check("digihub", "ok", "No com.apple.digihub auto-launch overrides detected"))
+            active = _digihub_active_rules(digihub)
+            if active is None:
+                results.append(_check("digihub", "warn", "com.apple.digihub has auto-launch rules configured"))
+            elif active:
+                results.append(
+                    _check("digihub", "warn", f"Active com.apple.digihub auto-launch rules: {', '.join(active)}")
+                )
+            else:
+                results.append(_check("digihub", "ok", "com.apple.digihub rules set to Ignore"))
         return results

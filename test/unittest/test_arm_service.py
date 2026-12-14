@@ -429,3 +429,108 @@ def test_ripper_main_honors_env_overrides(monkeypatch):
     assert cfg_dict["AUTO_EJECT"] is False
     assert cfg_dict["RIPMETHOD"] == "backup"
     assert ripper_utils.get_drive_mode("/dev/disk2") == "manual"
+
+
+def test_run_quiet_ignores_nonzero_stderr(monkeypatch):
+    from arm.core import service as svc_mod
+
+    def fake_run_fail(cmd, **kw):
+        return type("P", (), {"returncode": 1, "stdout": "", "stderr": "No such xattr"})()
+
+    monkeypatch.setattr(svc_mod.subprocess, "run", fake_run_fail)
+    assert svc_mod._run_quiet(["xattr", "-p", "com.apple.quarantine", "/Applications/MakeMKV.app"]) == ""
+
+    def fake_run_ok(cmd, **kw):
+        return type("P", (), {"returncode": 0, "stdout": "  arm64 \n", "stderr": ""})()
+
+    monkeypatch.setattr(svc_mod.subprocess, "run", fake_run_ok)
+    assert svc_mod._run_quiet(["lipo", "-archs", "/bin/ls"]) == "arm64"
+
+
+def test_doctor_makemkv_quarantine_states(tmp_path, monkeypatch):
+    from arm.core import service as svc_mod
+
+    fake_settings = tmp_path / "settings.conf"
+    fake_settings.write_text('app_Key = "T-test-key"\n', encoding="utf-8")
+    fake_platform = _FakePlatform()
+    fake_platform.settings_path = fake_settings
+
+    monkeypatch.setattr(svc_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(svc_mod.platform, "machine", lambda: "arm64")
+
+    orig_exists = svc_mod.Path.exists
+    monkeypatch.setattr(
+        svc_mod.Path,
+        "exists",
+        lambda self: True if str(self) == "/Applications/MakeMKV.app" else orig_exists(self),
+    )
+
+    svc = svc_mod.ArmService()
+
+    # Empty -> no quarantine attribute
+    monkeypatch.setattr(svc_mod, "_run_quiet", lambda cmd: "arm64" if cmd[0] == "lipo" else "")
+    res_none = {c["name"]: c for c in svc._doctor_makemkv(fake_platform)}
+    assert res_none["makemkv_quarantine"]["status"] == "ok"
+    assert res_none["makemkv_quarantine"]["detail"] == "No quarantine attribute"
+
+    # Gatekeeper approved bit 0x0040 set (e.g. 01c1) -> ok
+    monkeypatch.setattr(
+        svc_mod,
+        "_run_quiet",
+        lambda cmd: "01c1;675c1234;Safari;UUID" if cmd[0] == "xattr" else "arm64",
+    )
+    res_approved = {c["name"]: c for c in svc._doctor_makemkv(fake_platform)}
+    assert res_approved["makemkv_quarantine"]["status"] == "ok"
+    assert res_approved["makemkv_quarantine"]["detail"] == "Gatekeeper approved"
+
+    # Unapproved quarantine (0081) -> warn
+    monkeypatch.setattr(
+        svc_mod,
+        "_run_quiet",
+        lambda cmd: "0081;675c1234;Safari;UUID" if cmd[0] == "xattr" else "arm64",
+    )
+    res_warn = {c["name"]: c for c in svc._doctor_makemkv(fake_platform)}
+    assert res_warn["makemkv_quarantine"]["status"] == "warn"
+
+
+def test_doctor_macos_digihub_rules(monkeypatch):
+    from arm.core import service as svc_mod
+
+    monkeypatch.setattr(svc_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(svc_mod.os, "access", lambda p, m: True)
+    monkeypatch.setattr(svc_mod.os, "listdir", lambda p: [])
+
+    svc = svc_mod.ArmService()
+
+    # Empty defaults export -> ok
+    monkeypatch.setattr(svc_mod, "_run_quiet", lambda cmd: "")
+    res_empty = {c["name"]: c for c in svc._doctor_macos()}
+    assert res_empty["digihub"]["status"] == "ok"
+
+    # All rules set to action=1 (Ignore) -> ok
+    ignore_plist = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0"><dict>'
+        '<key>com.apple.digihub.cd.music.appeared</key><dict><key>action</key><integer>1</integer></dict>'
+        '</dict></plist>'
+    )
+    monkeypatch.setattr(svc_mod, "_run_quiet", lambda cmd: ignore_plist)
+    res_ignore = {c["name"]: c for c in svc._doctor_macos()}
+    assert res_ignore["digihub"]["status"] == "ok"
+    assert "Ignore" in res_ignore["digihub"]["detail"]
+
+    # Active rule with action != 1 -> warn naming rule
+    active_plist = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0"><dict>'
+        '<key>com.apple.digihub.dvd.video.appeared</key><dict><key>action</key><integer>5</integer></dict>'
+        '</dict></plist>'
+    )
+    monkeypatch.setattr(svc_mod, "_run_quiet", lambda cmd: active_plist)
+    res_active = {c["name"]: c for c in svc._doctor_macos()}
+    assert res_active["digihub"]["status"] == "warn"
+    assert "com.apple.digihub.dvd.video.appeared" in res_active["digihub"]["detail"]
