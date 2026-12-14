@@ -198,33 +198,20 @@ class Job(Base):
         return f'<Job {self.label}>'
 
     def parse_udev(self) -> None:
-        """Parse udev for properties of current disc when available."""
+        """Parse disc properties for current disc via the active platform backend."""
         self.disctype = "unknown"
         if not self.devpath:
             return
         try:
-            import pyudev
-        except ImportError:
-            logging.debug("pyudev not available; skipping udev parsing")
+            from arm.platform import get_platform
+
+            info = get_platform().probe_disc(self.devpath)
+        except (ModuleNotFoundError, NotImplementedError):
+            logging.debug("Platform backend not available; skipping disc probe")
             return
-
-        context = pyudev.Context()
-        device = pyudev.Devices.from_device_file(context, self.devpath)
-
-        for key, value in device.items():
-            logging.debug(f"pyudev: {key}: {value}")
-            if key == "ID_FS_LABEL":
-                self.label = value
-                if value == "iso9660":
-                    self.disctype = "data"
-            elif key == "ID_CDROM_MEDIA_BD":
-                self.disctype = "bluray"
-            elif key == "ID_CDROM_MEDIA_DVD":
-                self.disctype = "dvd"
-            elif key == "ID_CDROM_MEDIA_TRACK_COUNT_AUDIO":
-                self.disctype = "music"
-            else:
-                continue
+        if info.label:
+            self.label = info.label
+        self.disctype = info.disctype
 
     def get_pid(self) -> None:
         """

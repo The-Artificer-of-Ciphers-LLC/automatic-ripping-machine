@@ -17,6 +17,7 @@ import xml.parsers.expat
 import arm.config.config as cfg
 from arm.models import Job
 
+from arm.platform import get_platform
 from arm.ripper import utils
 from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import db
@@ -45,19 +46,13 @@ def check_mount(job: Job) -> bool:
 
     :return: ``True`` if mount exists now, ``False`` otherwise
     """
-    if mountpoint := find_mount(job.devpath):
-        logging.info(f"Found disc {job.devpath} mounted at {mountpoint}")
-        job.mountpoint = mountpoint
-    else:
-        logging.info(f"Trying to mount disc at {job.devpath}...")
-        arm_subprocess(["mount", "--source", job.devpath])
-        if mountpoint := find_mount(job.devpath):
-            logging.info(f"Successfully mounted disc to {mountpoint}")
-            job.mountpoint = mountpoint
-        else:
-            logging.error("Disc was not and could not be mounted. Rip might fail.")
-            return False
-    return True
+    mountpoint = get_platform().ensure_mounted(job.devpath)
+    if mountpoint is not None:
+        logging.info(f"Found/mounted disc {job.devpath} at {mountpoint}")
+        job.mountpoint = str(mountpoint)
+        return True
+    logging.error("Disc was not and could not be mounted. Rip might fail.")
+    return False
 
 
 def identify(job):
@@ -92,7 +87,7 @@ def identify(job):
                          f"disctype: {job.disctype}")
             logging.debug(f"identify.job.end ---- \n\r{job.pretty_table()}")
     # No need to warn if we cant unmount
-    arm_subprocess(["umount", job.devpath])
+    get_platform().unmount_for_raw_access(job.devpath)
 
 
 def identify_bluray(job):

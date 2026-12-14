@@ -11,6 +11,7 @@ import logging.handlers
 import time
 
 import arm.config.config as cfg
+from arm.platform import get_platform
 
 
 short_format = (
@@ -125,10 +126,12 @@ def create_early_logger(stdout=True, syslog=True, file=True):
         logger.addHandler(_create_file_handler("arm.log"))
 
     if syslog:
-        # create syslog logger handler
-        stream_handler = logging.handlers.SysLogHandler(address='/dev/log')
-        stream_handler.setFormatter(short_formatter)
-        logger.addHandler(stream_handler)
+        syslog_addr = get_platform().syslog_address()
+        if syslog_addr is not None:
+            # create syslog logger handler
+            stream_handler = logging.handlers.SysLogHandler(address=syslog_addr)
+            stream_handler.setFormatter(short_formatter)
+            logger.addHandler(stream_handler)
 
     if stdout:
         # create stream logger handler

@@ -5,10 +5,6 @@ from __future__ import annotations
 
 import enum
 import logging
-import os
-import platform
-import re
-from subprocess import CalledProcessError
 
 from sqlalchemy import Boolean, Column, ForeignKey, Integer, SmallInteger, String, Unicode
 from sqlalchemy.orm import backref, relationship
@@ -36,65 +32,14 @@ class CDS(enum.Enum):
 
 
 def _tray_status(devpath, logger=logging):
-    """
-    Get the Status of the CDROM Drive.
-
-    Note: This should be considered as internal function to the
-          SystemDrives class and should not be called directly.
-
-    Parameters
-    ----------
-    devpath: str
-        path to cdrom
-
-    Returns
-    -------
-    int or None
-        Returns `None` if a (known) error occured and `int` on
-        success.  The values are defined in the linux kernel and
-        referenced here:
-
-        - `CDS_NO_INFO`
-        - `CDS_NO_DISC`
-        - `CDS_TRAY_OPEN`
-        - `CDS_DRIVE_NOT_READY`
-        - `CDS_DISC_OK`
-
-        ioctl defines may (not very likely) change. See
-        [linux/cdrom.h](https://github.com/torvalds/linux/blob/master/include/uapi/linux/cdrom.h)
-        for specifics.
-    """
-    if platform.system() != "Linux":
-        return None
+    """Query optical drive tray status via the active platform backend."""
+    del logger
     try:
-        import fcntl
-    except ImportError:
+        from arm.platform import get_platform
+
+        return get_platform().get_tray_status(devpath).value
+    except (ModuleNotFoundError, NotImplementedError):
         return None
-    try:
-        disk_check = os.open(devpath, os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError as err:
-        logger.critical(f"Possibly Stale Mount Points detected: '{err}'")
-        return None  # should be cleared in `ui.settings.DriveUtils.drives_update`
-    except TypeError as err:
-        logger.critical(f"Possible Database Inconsistency for {devpath}: '{err}'")
-        return None  # inconsistency in SystemDrives.mount
-    except OSError as err:
-        # Sometimes ARM will log errors opening hard drives. this check should stop it
-        if re.search(r'hd[a-j]|sd[a-j]|loop\d|nvme\d', devpath):
-            logger.critical(f"The device '{devpath}' is not an optical drive")
-            return None  # inconsistency in SystemDrives.mount
-        # We queried a mount path that is not present any more.
-        if 'No such device or address' in str(err):
-            logger.critical(f"Drive Mount Path does not exist: '{err}'")
-            return None  # drive mount path missing. Should get cleared by `ui.settings.DriveUtils.drives_update`
-        raise err
-    try:
-        return fcntl.ioctl(disk_check, 0x5326, 0)
-    except OSError as err:
-        logger.warning(f"Failed to check status for '{devpath}': {err}")
-        return None
-    finally:
-        os.close(disk_check)
 
 
 class SystemDrives(Base):  # pylint: disable=too-many-instance-attributes
@@ -218,13 +163,10 @@ class SystemDrives(Base):  # pylint: disable=too-many-instance-attributes
         return self.tray == CDS.DISC_OK
 
     def eject(self, method="eject"):
-        """Open or close the drive
-
-        Uses [eject](https://man7.org/linux/man-pages/man1/eject.1.html)
+        """Open or close the drive via the active platform backend.
 
         Parameters
         ----------
-        logger: logging.Logger
         method: str: eject (default), close, toggle
 
         Returns
@@ -233,21 +175,14 @@ class SystemDrives(Base):  # pylint: disable=too-many-instance-attributes
             Returns `None` if no (known) error occurred and `str` with the error
             message otherwise.
         """
-        from arm.ripper.ProcessHandler import arm_subprocess
+        from arm.platform import get_platform
 
-        methods = {
-            "eject": [],
-            "close": ["--trayclose"],
-            "toggle": ["--traytoggle"],
-        }
-        options = ["--cdrom", "--scsi"]  # exclude floppy and tape drives
-        cmd = ["eject", "--verbose"] + options + methods[method] + [self.mount]
         try:
-            arm_subprocess(cmd, check=True)
-        except CalledProcessError as err:
-            return err.stderr
+            if not get_platform().eject(self.mount, mode=method):
+                return f"Failed to {method} drive '{self.mount}'"
         finally:
             self.release_current_job()
+        return None
 
     def debug(self, logger=logging):
         """

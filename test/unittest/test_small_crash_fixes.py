@@ -8,25 +8,29 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from arm.models import system_drives
 from arm.ripper import ARMInfo, arm_ripper, handbrake, makemkv
 from arm.ui.jobs import jobs as jobs_routes
 from arm.ui.settings import DriveUtils, settings as settings_routes
 
 
 class TestTrayStatusErrors(unittest.TestCase):
-    """system_drives._tray_status: f"{err:s}" raised TypeError inside the except blocks"""
+    """LinuxPlatform.get_tray_status handles bad devpath and ioctl errors without crashing"""
 
     def test_bad_devpath_returns_none(self):
-        with patch.object(system_drives.os, "open", side_effect=TypeError("expected str, got NoneType")):
-            self.assertIsNone(system_drives._tray_status(None))
+        from arm.platform.base import CDS as PlatformCDS
+        from arm.platform.linux import LinuxPlatform
+
+        with patch("arm.platform.linux.os.open", side_effect=TypeError("expected str, got NoneType")):
+            self.assertEqual(LinuxPlatform().get_tray_status(None), PlatformCDS.NO_INFO)
 
     def test_ioctl_error_returns_none(self):
-        with patch.object(system_drives.platform, "system", return_value="Linux"), \
-                patch.object(system_drives.os, "open", return_value=99), \
-                patch.object(system_drives.os, "close"), \
+        from arm.platform.base import CDS as PlatformCDS
+        from arm.platform.linux import LinuxPlatform
+
+        with patch("arm.platform.linux.os.open", return_value=99), \
+                patch("arm.platform.linux.os.close"), \
                 patch("fcntl.ioctl", side_effect=OSError(5, "Input/output error")):
-            self.assertIsNone(system_drives._tray_status("/dev/sr0"))
+            self.assertEqual(LinuxPlatform().get_tray_status("/dev/sr0"), PlatformCDS.NO_INFO)
 
 
 class TestHandBrakeScanFailure(unittest.TestCase):
