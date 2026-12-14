@@ -1,15 +1,19 @@
 """Database Model for Drive Information on the System
 """
 
+from __future__ import annotations
+
 import enum
-import fcntl
 import logging
 import os
+import platform
 import re
 from subprocess import CalledProcessError
 
-from arm.ripper.ProcessHandler import arm_subprocess
-from arm.ui import db
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, SmallInteger, String, Unicode
+from sqlalchemy.orm import backref, relationship
+
+from arm.db import Base
 
 
 class CDS(enum.Enum):
@@ -60,6 +64,12 @@ def _tray_status(devpath, logger=logging):
         [linux/cdrom.h](https://github.com/torvalds/linux/blob/master/include/uapi/linux/cdrom.h)
         for specifics.
     """
+    if platform.system() != "Linux":
+        return None
+    try:
+        import fcntl
+    except ImportError:
+        return None
     try:
         disk_check = os.open(devpath, os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError as err:
@@ -87,42 +97,45 @@ def _tray_status(devpath, logger=logging):
         os.close(disk_check)
 
 
-class SystemDrives(db.Model):  # pylint: disable=too-many-instance-attributes
+class SystemDrives(Base):  # pylint: disable=too-many-instance-attributes
     """
     Class to hold the system cd/dvd/Blu-ray drive information
     """
-    drive_id = db.Column(db.Integer, index=True, primary_key=True)
+
+    __tablename__ = "system_drives"
+
+    drive_id = Column(Integer, index=True, primary_key=True)
 
     # static information:
-    serial_id = db.Column(db.String(100))  # maker+serial (static identification)
-    maker = db.Column(db.String(25))
-    model = db.Column(db.String(50))
-    serial = db.Column(db.String(25))
-    connection = db.Column(db.String(5))
-    read_cd = db.Column(db.Boolean)
-    read_dvd = db.Column(db.Boolean)
-    read_bd = db.Column(db.Boolean)
+    serial_id = Column(String(100))  # maker+serial (static identification)
+    maker = Column(String(25))
+    model = Column(String(50))
+    serial = Column(String(25))
+    connection = Column(String(32))
+    read_cd = Column(Boolean)
+    read_dvd = Column(Boolean)
+    read_bd = Column(Boolean)
 
     # dynamic information (subject to change):
-    mount = db.Column(db.String(100))  # mount point (may change on startup)
-    firmware = db.Column(db.String(10))
-    location = db.Column(db.String(255))
-    stale = db.Column(db.Boolean)  # indicate that this drive was not found.
-    mdisc = db.Column(db.SmallInteger)
+    mount = Column(String(100))  # mount point (may change on startup)
+    firmware = Column(String(10))
+    location = Column(String(255))
+    stale = Column(Boolean)  # indicate that this drive was not found.
+    mdisc = Column(SmallInteger)
     _tray = None  # Numeric Tray Status
 
     # cross references:
-    job_id_current = db.Column(db.Integer, db.ForeignKey("job.job_id"))
-    job_id_previous = db.Column(db.Integer, db.ForeignKey("job.job_id"))
-    drive_mode = db.Column(db.String(100))
+    job_id_current = Column(Integer, ForeignKey("job.job_id"))
+    job_id_previous = Column(Integer, ForeignKey("job.job_id"))
+    drive_mode = Column(String(100))
     # relationship - join current and previous jobs to the jobs table
-    job_current = db.relationship("Job", foreign_keys=[job_id_current],
-                                  backref=db.backref("drive", uselist=False))
-    job_previous = db.relationship("Job", foreign_keys=[job_id_previous])  # No backref, one-way only
+    job_current = relationship("Job", foreign_keys=[job_id_current],
+                               backref=backref("drive", uselist=False))
+    job_previous = relationship("Job", foreign_keys=[job_id_previous])  # No backref, one-way only
 
     # user input:
-    name = db.Column(db.String(100))
-    description = db.Column(db.Unicode(200))
+    name = Column(String(100))
+    description = Column(Unicode(200))
 
     def __init__(self):
         # mark drive info as outdated
@@ -220,6 +233,8 @@ class SystemDrives(db.Model):  # pylint: disable=too-many-instance-attributes
             Returns `None` if no (known) error occurred and `str` with the error
             message otherwise.
         """
+        from arm.ripper.ProcessHandler import arm_subprocess
+
         methods = {
             "eject": [],
             "close": ["--trayclose"],
