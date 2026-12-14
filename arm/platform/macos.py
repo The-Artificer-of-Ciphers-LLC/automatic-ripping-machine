@@ -24,6 +24,7 @@ from arm.platform.base import (
 
 _DISK_DEV_RE = re.compile(r"^(?:/dev/)?r?(disk\d+(?:s\d+)?)$")
 _MAKEMKV_FLIST_RE = re.compile(r"^\s*(\d+)\s*:\s*[^,]+,\s*([^,\s]+)")
+_DRUTIL_LIST_RE = re.compile(r"^\s*(\d+)\s+(.+?)\s{2,}(\S+)\s+(\S+)\s+(\S+)\s*$")
 _MAKEMKV_APP_BIN = Path("/Applications/MakeMKV.app/Contents/MacOS/makemkvcon")
 _IOREG_CLASSES: tuple[tuple[str, tuple[bool, bool, bool]], ...] = (
     ("IOBDBlockStorageDevice", (True, True, True)),
@@ -132,32 +133,115 @@ def _find_bsd_name(node: dict[str, Any]) -> Optional[str]:
     return bsd_name if isinstance(bsd_name, str) and bsd_name else None
 
 
+def _parse_drutil_list() -> list[dict[str, str]]:
+    """Run ``drutil list`` and return parsed drive rows with index, vendor, product, rev, bus."""
+    try:
+        res = subprocess.run(["drutil", "list"], capture_output=True, text=True, check=False)
+    except OSError:
+        return []
+    if getattr(res, "returncode", 1) != 0:
+        return []
+    stdout = getattr(res, "stdout", "") or ""
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode("utf-8", errors="replace")
+
+    entries: list[dict[str, str]] = []
+    for line in stdout.splitlines():
+        match = _DRUTIL_LIST_RE.match(line)
+        if not match:
+            continue
+        idx, vendor_product, rev, bus, _support = match.groups()
+        parts = vendor_product.strip().split(None, 1)
+        vendor = parts[0] if parts else ""
+        product = parts[1].strip() if len(parts) > 1 else ""
+        entries.append(
+            {
+                "index": idx,
+                "vendor": vendor,
+                "product": product,
+                "rev": rev.strip(),
+                "bus": bus.strip(),
+            }
+        )
+    return entries
+
+
+def _match_drutil_entry(
+    drutil_entries: list[dict[str, str]],
+    maker: str,
+    model: str,
+    firmware: str,
+    used_indices: set[str],
+) -> Optional[dict[str, str]]:
+    """Match an unused ``drutil list`` entry by vendor/product (preferring matching revision)."""
+    maker_l = maker.lower()
+    model_l = model.lower()
+    fw_l = firmware.lower()
+    candidates = [
+        item
+        for item in drutil_entries
+        if item["index"] not in used_indices
+        and item["vendor"].lower() == maker_l
+        and item["product"].lower() == model_l
+    ]
+    if not candidates:
+        return None
+    chosen = next((c for c in candidates if fw_l and c["rev"].lower() == fw_l), candidates[0])
+    used_indices.add(chosen["index"])
+    return chosen
+
+
 def _parse_ioreg_entry(
     entry: dict[str, Any],
     caps: tuple[bool, bool, bool],
-) -> Optional[OpticalDriveInfo]:
-    """Convert a single ioreg block storage entry to OpticalDriveInfo."""
-    bsd_name = _find_bsd_name(entry)
-    if not bsd_name:
-        return None
-
-    block_dev, raw_dev = normalize_device_path(bsd_name)
+    drutil_match: Optional[dict[str, str]] = None,
+) -> Optional[tuple[str, OpticalDriveInfo]]:
+    """Convert a single ioreg block storage entry to ``(dedup_key, OpticalDriveInfo)``."""
     dev_chars = entry.get("Device Characteristics") or {}
     proto_chars = entry.get("Protocol Characteristics") or {}
-    read_cd, read_dvd, read_bd = caps
+    maker = str(dev_chars.get("Vendor Name") or "").strip()
+    model = str(dev_chars.get("Product Name") or entry.get("IORegistryEntryName") or "").strip()
+    serial = str(dev_chars.get("Serial Number") or "").strip()
+    firmware = str(dev_chars.get("Product Revision Level") or "").strip()
+    connection = str(proto_chars.get("Physical Interconnect") or "").strip()
+    if not connection and drutil_match:
+        connection = drutil_match.get("bus", "")
+    location = str(proto_chars.get("Physical Interconnect Location") or "").strip()
+    serial_id = "_".join(part for part in (maker, model, serial) if part)
 
-    return OpticalDriveInfo(
+    bsd_name = _find_bsd_name(entry)
+    if bsd_name:
+        block_dev, raw_dev = normalize_device_path(bsd_name)
+    elif drutil_match:
+        block_dev, raw_dev = f"drutil:{drutil_match['index']}", ""
+    elif entry.get("IORegistryEntryID") is not None:
+        block_dev, raw_dev = f"ioreg:{entry['IORegistryEntryID']}", ""
+    elif serial_id:
+        block_dev, raw_dev = f"ioreg:{serial_id}", ""
+    else:
+        return None
+
+    read_cd, read_dvd, read_bd = caps
+    read_cd = read_cd or bool(dev_chars.get("CD Features"))
+    read_dvd = read_dvd or bool(dev_chars.get("DVD Features"))
+    read_bd = read_bd or bool(dev_chars.get("BD Features"))
+
+    entry_id = entry.get("IORegistryEntryID")
+    dedup_key = f"ioreg:{entry_id}" if entry_id is not None else block_dev
+
+    return dedup_key, OpticalDriveInfo(
         devpath=block_dev,
         raw_devpath=raw_dev,
-        maker=str(dev_chars.get("Vendor Name") or "").strip(),
-        model=str(dev_chars.get("Product Name") or entry.get("IORegistryEntryName") or "").strip(),
-        serial=str(dev_chars.get("Serial Number") or "").strip(),
-        connection=str(proto_chars.get("Physical Interconnect") or "").strip(),
+        maker=maker,
+        model=model,
+        serial=serial,
+        connection=connection,
         read_cd=read_cd,
         read_dvd=read_dvd,
         read_bd=read_bd,
-        firmware=str(dev_chars.get("Product Revision Level") or "").strip(),
-        location=str(proto_chars.get("Physical Interconnect Location") or "").strip(),
+        firmware=firmware,
+        location=location,
+        serial_id=serial_id,
     )
 
 
@@ -241,12 +325,38 @@ def _populate_disc_from_slices(block_dev: str, disc: DiscInfo) -> None:
     disc.mountpoint = mount_str or None
 
 
+def _drutil_status(drive_idx: Optional[str] = None) -> CDS:
+    """Query tray/media status via ``drutil [-drive N] status``."""
+    cmd = ["drutil", "-drive", drive_idx, "status"] if drive_idx else ["drutil", "status"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError:
+        return CDS.NO_INFO
+
+    output = getattr(res, "stdout", "") or ""
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+    lower = output.lower()
+    if "tray open" in lower:
+        return CDS.TRAY_OPEN
+    if "no media inserted" in lower:
+        return CDS.NO_DISC
+    if "busy" in lower or "not ready" in lower:
+        return CDS.DRIVE_NOT_READY
+    if "type:" in lower:
+        return CDS.DISC_OK
+    return CDS.NO_INFO
+
+
 class MacOSPlatform:
     """macOS implementation of PlatformBackend."""
 
     def list_optical_drives(self) -> list[OpticalDriveInfo]:
-        """Discover attached optical drives via ioreg and enrich with diskutil."""
-        by_dev: dict[str, OpticalDriveInfo] = {}
+        """Discover attached optical drives via ioreg/drutil and enrich with diskutil."""
+        by_key: dict[str, OpticalDriveInfo] = {}
+        drutil_entries = _parse_drutil_list()
+        used_drutil_indices: set[str] = set()
+
         for ioreg_class, caps in _IOREG_CLASSES:
             entries = _run_plist(["ioreg", "-r", "-c", ioreg_class, "-a"])
             if not isinstance(entries, list):
@@ -254,18 +364,38 @@ class MacOSPlatform:
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue
-                drive = _parse_ioreg_entry(entry, caps)
-                if drive is None:
+                entry_id = entry.get("IORegistryEntryID")
+                pre_key = f"ioreg:{entry_id}" if entry_id is not None else None
+                if pre_key and pre_key in by_key:
+                    existing = by_key[pre_key]
+                    existing.read_cd = existing.read_cd or caps[0]
+                    existing.read_dvd = existing.read_dvd or caps[1]
+                    existing.read_bd = existing.read_bd or caps[2]
                     continue
-                existing = by_dev.get(drive.devpath)
+
+                dev_chars = entry.get("Device Characteristics") or {}
+                drutil_match = _match_drutil_entry(
+                    drutil_entries,
+                    str(dev_chars.get("Vendor Name") or "").strip(),
+                    str(dev_chars.get("Product Name") or entry.get("IORegistryEntryName") or "").strip(),
+                    str(dev_chars.get("Product Revision Level") or "").strip(),
+                    used_drutil_indices,
+                )
+                parsed = _parse_ioreg_entry(entry, caps, drutil_match=drutil_match)
+                if parsed is None:
+                    continue
+                dedup_key, drive = parsed
+                existing = by_key.get(dedup_key)
                 if existing is None:
-                    by_dev[drive.devpath] = drive
+                    by_key[dedup_key] = drive
                 else:
                     existing.read_cd = existing.read_cd or drive.read_cd
                     existing.read_dvd = existing.read_dvd or drive.read_dvd
                     existing.read_bd = existing.read_bd or drive.read_bd
 
-        for drive in by_dev.values():
+        for drive in by_key.values():
+            if not drive.devpath.startswith("/dev/"):
+                continue
             info = _diskutil_info(drive.devpath)
             if not info:
                 continue
@@ -275,10 +405,14 @@ class MacOSPlatform:
             if not drive.connection:
                 drive.connection = str(info.get("BusProtocol") or "").strip()
 
-        return list(by_dev.values())
+        return list(by_key.values())
 
     def get_tray_status(self, devpath: str) -> CDS:
         """Query optical drive tray/disc status via diskutil and drutil."""
+        if devpath.startswith("drutil:"):
+            return _drutil_status(devpath.split(":", 1)[1])
+        if devpath.startswith("ioreg:"):
+            return _drutil_status(None)
         try:
             block_dev, _ = normalize_device_path(devpath)
         except ValueError:
@@ -291,29 +425,7 @@ class MacOSPlatform:
         if info.get("MountPoint"):
             return CDS.DISC_OK
 
-        try:
-            res = subprocess.run(
-                ["drutil", "status"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except OSError:
-            return CDS.NO_INFO
-
-        output = getattr(res, "stdout", "") or ""
-        if isinstance(output, bytes):
-            output = output.decode("utf-8", errors="replace")
-        lower = output.lower()
-        if "tray open" in lower:
-            return CDS.TRAY_OPEN
-        if "no media inserted" in lower:
-            return CDS.NO_DISC
-        if "busy" in lower or "not ready" in lower:
-            return CDS.DRIVE_NOT_READY
-        if "type:" in lower:
-            return CDS.DISC_OK
-        return CDS.NO_INFO
+        return _drutil_status(None)
 
     def probe_disc(self, devpath: str) -> DiscInfo:
         """Probe inserted disc properties via diskutil info and mountpoint layout."""
@@ -384,6 +496,18 @@ class MacOSPlatform:
         """Control the optical drive tray ('eject', 'close', or 'toggle')."""
         if mode not in ("eject", "close", "toggle"):
             raise ValueError(f"Unsupported eject mode: {mode!r}")
+
+        if devpath.startswith(("drutil:", "ioreg:")):
+            prefix = ["drutil", "-drive", devpath.split(":", 1)[1], "tray"] if devpath.startswith("drutil:") else [
+                "drutil",
+                "tray",
+            ]
+            if mode == "toggle":
+                action = "close" if self.get_tray_status(devpath) == CDS.TRAY_OPEN else "eject"
+            else:
+                action = mode
+            res = subprocess.run(prefix + [action], capture_output=True, check=False)
+            return getattr(res, "returncode", 1) == 0
 
         block_dev, _ = normalize_device_path(devpath)
         if mode == "eject":

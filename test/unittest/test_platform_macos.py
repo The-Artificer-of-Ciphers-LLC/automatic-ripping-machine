@@ -402,3 +402,81 @@ def test_macos_probe_disc_and_ensure_mounted_check_child_slices(monkeypatch, tmp
 
     mounted = platform.ensure_mounted("/dev/disk2")
     assert mounted == slice_mount
+
+
+def test_macos_list_optical_drives_discovers_empty_tray_via_ioreg_and_drutil(monkeypatch):
+    """Empty-tray optical drives without BSD Name are discovered via ioreg + drutil and deduplicated."""
+    from arm.platform.macos import MacOSPlatform
+
+    bd_services_plist = plistlib.dumps(
+        [
+            {
+                "IORegistryEntryID": 4294971632,
+                "IOObjectClass": "IOBDServices",
+                "Device Characteristics": {
+                    "Vendor Name": "MATSHITA",
+                    "Product Name": "BD-MLT UJ272",
+                    "Product Revision Level": "1.02",
+                    "BD Features": 3,
+                    "CD Features": 2047,
+                    "DVD Features": 511,
+                },
+                "IORegistryEntryChildren": [
+                    {"IOObjectClass": "IOBDBlockStorageDriver"},
+                ],
+            }
+        ]
+    )
+    drutil_out = (
+        "   Vendor   Product           Rev   Bus       SupportLevel\n"
+        "1  MATSHITA BD-MLT UJ272      1.02  USB       Unsupported\n"
+    )
+
+    def fake_run(cmd, **kw):
+        if cmd[:3] == ["ioreg", "-r", "-c"]:
+            return type("R", (), {"returncode": 0, "stdout": bd_services_plist})()
+        if cmd == ["drutil", "list"]:
+            return type("R", (), {"returncode": 0, "stdout": drutil_out})()
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    drives = MacOSPlatform().list_optical_drives()
+    assert len(drives) == 1
+    drive = drives[0]
+    assert drive.devpath == "drutil:1"
+    assert drive.raw_devpath == ""
+    assert drive.maker == "MATSHITA"
+    assert drive.model == "BD-MLT UJ272"
+    assert drive.firmware == "1.02"
+    assert drive.connection == "USB"
+    assert drive.serial_id == "MATSHITA_BD-MLT UJ272"
+    assert (drive.read_cd, drive.read_dvd, drive.read_bd) == (True, True, True)
+
+
+def test_macos_empty_tray_status_and_eject_use_drutil_drive_index(monkeypatch):
+    """get_tray_status and eject use `drutil -drive <idx>` for empty-tray placeholders."""
+    from arm.platform.base import CDS
+    from arm.platform.macos import MacOSPlatform
+
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        cmds.append(cmd)
+        if cmd == ["drutil", "-drive", "1", "status"]:
+            out = " Vendor   Product\n MATSHITA BD-MLT UJ272\n           No Media Inserted\n"
+            return type("R", (), {"returncode": 0, "stdout": out})()
+        return type("R", (), {"returncode": 0, "stdout": ""})()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    plat = MacOSPlatform()
+    assert plat.get_tray_status("drutil:1") == CDS.NO_DISC
+    assert plat.eject("drutil:1", mode="eject") is True
+    assert plat.eject("drutil:1", mode="close") is True
+    assert plat.eject("drutil:1", mode="toggle") is True
+    assert cmds == [
+        ["drutil", "-drive", "1", "status"],
+        ["drutil", "-drive", "1", "tray", "eject"],
+        ["drutil", "-drive", "1", "tray", "close"],
+        ["drutil", "-drive", "1", "status"],
+        ["drutil", "-drive", "1", "tray", "eject"],
+    ]

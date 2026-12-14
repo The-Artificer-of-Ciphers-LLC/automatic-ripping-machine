@@ -364,3 +364,29 @@ def test_cleanup_interrupted_rip_cleans_up_transcoding_job(isolated_cli_env, mon
         refreshed = session.get(Job, job_id)
         assert refreshed.status == JobState.FAILURE.value
         assert refreshed.errors == "Interrupted by user"
+
+
+def test_resolve_drive_devpath_rescans_macos_empty_tray_placeholder(monkeypatch):
+    """_resolve_drive_devpath rescans drutil:/ioreg: placeholders and errors cleanly if still empty."""
+    import click
+    from arm.cli.commands_rip import _resolve_drive_devpath
+
+    class FakeSvc:
+        def __init__(self, scanned):
+            self._scanned = scanned
+            self.scans = 0
+
+        def list_drives(self):
+            return [{"drive_id": 1, "mount": "drutil:1", "stale": False}]
+
+        def scan_drives(self):
+            self.scans += 1
+            return self._scanned
+
+    svc_inserted = FakeSvc([{"drive_id": 1, "mount": "/dev/disk4", "stale": False}])
+    assert _resolve_drive_devpath(svc_inserted, None) == "/dev/disk4"
+    assert svc_inserted.scans == 1
+
+    svc_empty = FakeSvc([{"drive_id": 1, "mount": "drutil:1", "stale": False}])
+    with pytest.raises(click.ClickException, match="tray is empty"):
+        _resolve_drive_devpath(svc_empty, None)

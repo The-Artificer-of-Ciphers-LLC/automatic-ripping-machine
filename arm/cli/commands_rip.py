@@ -25,8 +25,12 @@ from arm.models.system_drives import SystemDrives
 from arm.platform import get_platform
 
 
-def _resolve_drive_devpath(svc: ArmService, drive: str | None) -> str:
-    drives = svc.list_drives()
+def _is_empty_macos_placeholder(devpath: str) -> bool:
+    """Return True if ``devpath`` is a macOS empty-tray placeholder without a /dev/diskN node."""
+    return devpath.startswith(("drutil:", "ioreg:"))
+
+
+def _pick_drive_devpath(drives: list[dict[str, Any]], drive: str | None) -> str:
     if drive is not None:
         if drive.isdigit():
             drive_id = int(drive)
@@ -46,6 +50,15 @@ def _resolve_drive_devpath(svc: ArmService, drive: str | None) -> str:
     devpath = str(available[0].get("mount") or available[0].get("devpath") or "")
     if not devpath:
         raise click.ClickException("Selected drive has no device path.")
+    return devpath
+
+
+def _resolve_drive_devpath(svc: ArmService, drive: str | None) -> str:
+    devpath = _pick_drive_devpath(svc.list_drives(), drive)
+    if _is_empty_macos_placeholder(devpath):
+        devpath = _pick_drive_devpath(svc.scan_drives(), drive)
+    if _is_empty_macos_placeholder(devpath):
+        raise click.ClickException("No disc inserted in drive (tray is empty). Insert a disc and try again.")
     return devpath
 
 
