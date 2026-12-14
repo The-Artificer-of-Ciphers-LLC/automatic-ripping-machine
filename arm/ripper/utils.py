@@ -4,6 +4,7 @@ import datetime
 import os
 import logging
 import subprocess
+import sys
 import shutil
 import time
 import random
@@ -463,15 +464,20 @@ def find_largest_file(files, mkv_out_path):
 
 def rip_music(job, logfile):
     """
-    Rip music CD using abcde config\n
+    Rip music CD using configured backend (native on macOS by default, abcde on Linux).
     :param job: job object
-    :param logfile: location of logfile\n
+    :param logfile: location of logfile
     :return: Bool on success or fail
     """
-
-    abcfile = cfg.arm_config["ABCDE_CONFIG_FILE"]
     if job.disctype == "music":
         logging.info("Disc identified as music")
+        from arm.ripper import audio_native
+
+        backend = audio_native.resolve_audio_ripper(sys.platform, cfg.arm_config.get("AUDIO_RIPPER", "auto"))
+        if backend == "native":
+            return audio_native.rip_audio_native(job, logfile)
+
+        abcfile = cfg.arm_config["ABCDE_CONFIG_FILE"]
         # If user has set a cfg.arm_config file with ARM use it
         if os.path.isfile(abcfile):
             cmd = f'abcde -d "{job.devpath}" -c {abcfile} >> "{os.path.join(job.config.LOGPATH, logfile)}" 2>&1'
