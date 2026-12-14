@@ -22,7 +22,7 @@ Use this fork-local checklist to verify end-to-end behavior on physical macOS ha
 |---|---|---|---|
 | **DVD (Standard)** | [x] Pass | [ ] Pass | Verified on `Baby Neptune` (Job #2, `disctype=dvd`, `0:13:14`, `H.265 10-bit (VideoToolbox)` HEVC+AAC MKVs verified via `ffprobe`, auto-ejected) |
 | **DVD (Track-99 DRM)** | [ ] Pass | [ ] Pass | `PREVENT_99: true` rejects cleanly; `PREVENT_99: false` falls back to MakeMKV |
-| **Blu-ray (1080p)** | [ ] Pass | [ ] Pass | `BDMV/META/DL/bdmt_eng.xml` parsing, `MakeMKV.app` `disc:<idx>`, `HB_PRESET_BD` VideoToolbox transcode |
+| **Blu-ray (1080p)** | [x] Pass | [ ] Pass | Verified on `STAR TREK TNG S1 D1` (Job #5, `disctype=bluray`, `1:55:32`, 5 tracks / ~59 GB raw MakeMKV -> 5 `H.265 10-bit (VideoToolbox)` `hevc Main 10` 1080p + AAC MKVs verified via `ffprobe`, raw cleaned, auto-ejected; disc had no `bdmt_eng.xml`) |
 | **UHD 4K Blu-ray** | [ ] Pass | [ ] Pass | LibreDrive `MakeMKV.app` rip, `ffprobe` >= 2160p triggers `HB_PRESET_UHD` |
 | **Audio CD (Native)** | [ ] Pass | [ ] Pass | `diskutil unmountDisk force`, `libdiscid` + MusicBrainz, `cd-paranoia -B`, `flac` + `mutagen` tags + Cover Art |
 | **Audio CD (No Match)** | [ ] Pass | [ ] Pass | Missing MusicBrainz match falls back to `Unknown Artist/Unknown Album` without error |
