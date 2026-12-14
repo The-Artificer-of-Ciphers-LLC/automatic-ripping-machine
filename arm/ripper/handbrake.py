@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Handbrake processing of dvd/blu-ray"""
 
+from __future__ import annotations
+
 import os
 import logging
 import subprocess
@@ -203,20 +205,45 @@ def handbrake_all(srcpath, basepath, logfile, job):
     logging.debug(f"\n\r{job.pretty_table()}")
 
 
-def correct_hb_settings(job):
+def _is_uhd_job(job, is_uhd: bool = False) -> bool:
+    """Return True if explicit flag or job metadata indicates 4K/UHD Blu-ray content."""
+    if is_uhd or getattr(job, "is_uhd", False):
+        return True
+    resolution = str(getattr(job, "resolution", "") or "").lower()
+    if "2160" in resolution or "3840" in resolution or "4k" in resolution or "uhd" in resolution:
+        return True
+    height = getattr(job, "video_height", 0) or 0
+    if isinstance(height, (int, float)) and height >= 2160:
+        return True
+    return False
+
+
+def select_handbrake_preset(job, is_uhd: bool = False) -> str:
+    """Select the HandBrake preset for a job, routing UHD Blu-rays to HB_PRESET_UHD if set."""
+    if job.disctype == "dvd":
+        return getattr(job.config, "HB_PRESET_DVD", "") or ""
+    if job.disctype == "bluray":
+        if _is_uhd_job(job, is_uhd):
+            uhd_preset = getattr(job.config, "HB_PRESET_UHD", None) or cfg.arm_config.get("HB_PRESET_UHD")
+            if uhd_preset:
+                return str(uhd_preset)
+        return getattr(job.config, "HB_PRESET_BD", "") or ""
+    return ""
+
+
+def correct_hb_settings(job, is_uhd: bool = False):
     """
     Get the correct custom arguments/presets for this disc
     :param job: The job
+    :param is_uhd: Whether the source is UHD/4K
     :return: Correct preset and string arguments from A.R.M config
     """
     hb_args = ""
-    hb_preset = ""
     if job.disctype == "dvd":
         hb_args = job.config.HB_ARGS_DVD
-        hb_preset = job.config.HB_PRESET_DVD
     elif job.disctype == "bluray":
         hb_args = job.config.HB_ARGS_BD
-        hb_preset = job.config.HB_PRESET_BD
+    hb_preset = select_handbrake_preset(job, is_uhd=is_uhd)
     return hb_args, hb_preset
 
 

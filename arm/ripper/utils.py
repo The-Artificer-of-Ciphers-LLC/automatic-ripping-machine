@@ -150,6 +150,7 @@ def sleep_check_process(process_str, max_processes, sleep=(20, 120, 10)):
         sleep = (sleep, sleep + 1, 1)
     if not isinstance(sleep, tuple):
         raise TypeError(sleep)
+    target_name = os.path.basename(process_str).lower()
     loop_count = max_processes + 1
     logging.info(f"Starting sleep check of {process_str}")
     while loop_count >= max_processes:
@@ -157,7 +158,7 @@ def sleep_check_process(process_str, max_processes, sleep=(20, 120, 10)):
         # name upfront.
         loop_count = sum(
             1 for proc in psutil.process_iter(['name'])
-            if proc.info.get('name') == process_str
+            if (proc.info.get('name') or '').lower() == target_name
         )
         if max_processes > loop_count:
             break

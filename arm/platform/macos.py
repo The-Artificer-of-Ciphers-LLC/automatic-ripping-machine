@@ -181,6 +181,18 @@ def _parse_makemkv_f_list_output(output: str, targets: set[str]) -> Optional[str
     return None
 
 
+def _probe_encoder_output(cmd: list[str]) -> str:
+    """Run an encoder probe command and return decoded output, or '' on failure."""
+    try:
+        raw = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=15)
+    except (OSError, subprocess.SubprocessError) as err:
+        logging.debug("Encoder probe %s failed: %s", cmd, err)
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace")
+    return str(raw)
+
+
 class MacOSPlatform:
     """macOS implementation of PlatformBackend."""
 
@@ -352,9 +364,23 @@ class MacOSPlatform:
         return Path.home() / "Library" / "MakeMKV" / "settings.conf"
 
     def detect_hw_encoders(self, handbrake_cli: str, ffmpeg_cli: str) -> HwEncoderCapabilities:
-        """Probe HandBrakeCLI and ffmpeg for VideoToolbox encoders (Task 5)."""
-        del handbrake_cli, ffmpeg_cli
-        return HwEncoderCapabilities()
+        """Probe HandBrakeCLI and ffmpeg for Apple VideoToolbox encoders."""
+        caps = HwEncoderCapabilities()
+        if handbrake_cli:
+            hb_out = _probe_encoder_output([handbrake_cli, "--help"])
+            if "vt_h264" in hb_out:
+                caps.vt_h264 = True
+            if "vt_h265" in hb_out:
+                caps.vt_h265 = True
+            if "vt_h265_10bit" in hb_out:
+                caps.vt_h265_10bit = True
+        if ffmpeg_cli:
+            ff_out = _probe_encoder_output([ffmpeg_cli, "-encoders"])
+            if "h264_videotoolbox" in ff_out:
+                caps.vt_h264 = True
+            if "hevc_videotoolbox" in ff_out:
+                caps.vt_h265 = True
+        return caps
 
     @contextlib.contextmanager
     def inhibit_sleep(self, reason: str) -> Iterator[None]:
