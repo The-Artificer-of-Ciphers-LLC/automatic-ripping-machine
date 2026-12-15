@@ -192,6 +192,7 @@ def test_cli_rip_manual_track_selection_and_json(isolated_cli_env, monkeypatch):
 
     monkeypatch.setattr("arm.cli.commands_rip._spawn_rip_process", lambda *args, **kwargs: FakeProc())
     monkeypatch.setattr("arm.cli.commands_rip.time.sleep", lambda _sec: None)
+    monkeypatch.setattr("arm.core.service._safe_tray_status", lambda *args, **kwargs: None)
 
     selected: list[tuple[int, list[int]]] = []
     orig_select = None
