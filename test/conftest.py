@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
+import tempfile
 import yaml
 import pytest
 
@@ -11,6 +13,15 @@ import arm.db as arm_db
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = REPO_ROOT / "arm" / "migrations"
+
+
+def pytest_configure(config):  # noqa: ARG001
+    """Ensure collection-time config reads never touch the developer's host ARM config."""
+    if not os.environ.get("ARM_CONFIG_FILE"):
+        default_cfg = Path(tempfile.gettempdir()) / "arm-pytest-collection.yaml"
+        if not default_cfg.exists():
+            default_cfg.write_text("LOGLEVEL: INFO\n", encoding="utf-8")
+        os.environ["ARM_CONFIG_FILE"] = str(default_cfg)
 
 
 @pytest.fixture(autouse=True)
@@ -59,9 +70,15 @@ def isolated_arm_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             arm_db._session_factory.remove()
         except RuntimeError:
             pass
+    if arm_db._standalone_session_factory is not None:
+        try:
+            arm_db._standalone_session_factory.remove()
+        except RuntimeError:
+            pass
     if arm_db._engine is not None:
         arm_db._engine.dispose()
     arm_db._session_factory = None
+    arm_db._standalone_session_factory = None
     arm_db._engine = None
 
     if sys.modules.get("arm.ui") is not None:

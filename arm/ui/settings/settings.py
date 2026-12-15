@@ -15,7 +15,6 @@ Covers
 - updatesysinfo [GET]
 """
 import platform
-import importlib
 import re
 import subprocess
 import sys
@@ -217,7 +216,7 @@ def save_settings():
                 settings_file.write(arm_cfg)
                 settings_file.close()
             success = True
-            importlib.reload(cfg)
+            cfg.reload_config()
             # Set the ARM Log level to the config
             app.logger.info(f"Setting log level to: {cfg.arm_config['LOGLEVEL']}")
             app.logger.setLevel(cfg.arm_config['LOGLEVEL'])
@@ -281,7 +280,7 @@ def save_abcde():
                 abcde_file.close()
             success = True
             # Update the abcde config
-            cfg.abcde_config = clean_abcde_str
+            cfg.reload_config()
         except OSError as e:
             app.logger.error(f"{cfg.abcde_config_path} is read-only", exc_info=e)
 
@@ -310,7 +309,7 @@ def save_apprise_cfg():
                 settings_file.write(apprise_cfg)
                 settings_file.close()
             success = True
-            importlib.reload(cfg)
+            cfg.reload_config()
         except OSError as e:
             app.logger.error(f"{cfg.apprise_config_path} is read-only", exc_info=e)
     # If we get to here there was no post data

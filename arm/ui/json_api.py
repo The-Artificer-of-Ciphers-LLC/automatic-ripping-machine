@@ -89,10 +89,10 @@ def process_logfile(logfile, job, job_results):
     """
     if getattr(job, "progress_percent", None) is not None:
         pct = float(job.progress_percent)
-        job.progress = job_results["progress"] = f"{pct:.2f}"
-        job.progress_round = job_results["progress_round"] = int(pct)
-        job.eta = job_results["eta"] = getattr(job, "eta", None) or "Unknown"
-        job.stage = job_results["stage"] = getattr(job, "stage", None) or "Unknown"
+        job_results["progress"] = f"{pct:.2f}"
+        job_results["progress_round"] = int(pct)
+        job_results["eta"] = getattr(job, "eta", None) or "Unknown"
+        job_results["stage"] = getattr(job, "stage", None) or "Unknown"
         current_track = getattr(job, "current_track", None)
         if current_track:
             job_results["current_track"] = current_track

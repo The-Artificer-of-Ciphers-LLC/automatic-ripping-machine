@@ -385,7 +385,7 @@ def test_serverutil_cpu_temp_and_util_on_darwin(ui_client, monkeypatch, tmp_path
     )
     util = su_mod.ServerUtil.__new__(su_mod.ServerUtil)
     util.get_cpu_util()
-    assert cpu_calls == [0.1]
+    assert cpu_calls == [None]
     assert util.cpu_util == 14.2
 
     monkeypatch.setattr(su_mod, "get_macos_cpu_temp", lambda: 43.6)

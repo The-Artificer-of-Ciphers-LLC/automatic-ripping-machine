@@ -83,6 +83,7 @@ def _spawn_rip_process(
     mode: str | None,
     skip_transcode: bool,
     no_eject: bool,
+    suppress_output: bool = True,
 ) -> subprocess.Popen:
     cmd = [sys.executable, "-m", "arm.ripper.main", "-d", devpath]
     env = os.environ.copy()
@@ -96,7 +97,11 @@ def _spawn_rip_process(
         env["ARM_SKIP_TRANSCODE"] = "true"
     if no_eject:
         env["ARM_AUTO_EJECT"] = "false"
-    return subprocess.Popen(cmd, env=env)
+    kwargs: dict[str, Any] = {"env": env}
+    if suppress_output:
+        kwargs["stdout"] = subprocess.DEVNULL
+        kwargs["stderr"] = subprocess.DEVNULL
+    return subprocess.Popen(cmd, **kwargs)
 
 
 def _install_signal_handlers() -> dict[int, Any]:
@@ -207,7 +212,8 @@ def _cleanup_interrupted_rip(
                 job.errors = "Interrupted by user"
 
         drive = (job.drive if job is not None else None) or (
-            session.query(SystemDrives).filter_by(mount=devpath).first()
+            session.query(SystemDrives).filter_by(mount=norm_devpath).first()
+            or session.query(SystemDrives).filter_by(mount=devpath).first()
         )
         if drive is not None:
             drive.release_current_job()
@@ -233,14 +239,11 @@ def _poll_rip_loop(
     prompted_jobs: set[int] = set()
     if as_json:
         while proc.poll() is None:
-            job = _find_latest_job_for_rip(svc, devpath, getattr(proc, "pid", None), pre_spawn_max_id)
-            if job and mode == "manual" and job.get("status") == JobState.MANUAL_WAIT_STARTED.value:
-                jid = int(job["job_id"])
-                if jid not in prompted_jobs and job.get("tracks"):
-                    prompted_jobs.add(jid)
-                    _prompt_manual_tracks(svc, job, console)
             time.sleep(0.5)
         return int(proc.wait() or 0)
+
+    def _is_manual(job_dict: dict[str, Any]) -> bool:
+        return mode == "manual" or bool(job_dict.get("manual_mode"))
 
     with Progress(
         SpinnerColumn(),
@@ -258,7 +261,7 @@ def _poll_rip_loop(
                 pct = float(job.get("progress_percent") or 0.0)
                 eta = f"ETA {job['eta']}" if job.get("eta") else ""
                 progress.update(task_id, completed=pct, description=f"{devpath}: {stage}", eta=eta)
-                if mode == "manual" and job.get("status") == JobState.MANUAL_WAIT_STARTED.value:
+                if _is_manual(job) and job.get("status") == JobState.MANUAL_WAIT_STARTED.value:
                     jid = int(job["job_id"])
                     if jid not in prompted_jobs and job.get("tracks"):
                         prompted_jobs.add(jid)
@@ -266,8 +269,10 @@ def _poll_rip_loop(
                         _prompt_manual_tracks(svc, job, console)
                         progress.start()
             time.sleep(0.5)
-        progress.update(task_id, completed=100.0, eta="")
-    return int(proc.wait() or 0)
+        rc = int(proc.wait() or 0)
+        if rc == 0:
+            progress.update(task_id, completed=100.0, eta="")
+    return rc
 
 
 @click.command("rip")
@@ -302,6 +307,12 @@ def rip_cmd(
         rc = _poll_rip_loop(svc, proc, devpath, norm_mode, as_json, console, pre_spawn_max_id)
     except KeyboardInterrupt as exc:
         _cleanup_interrupted_rip(svc, devpath, getattr(proc, "pid", None), no_eject)
+        wait_fn = getattr(proc, "wait", None)
+        if callable(wait_fn):
+            try:
+                wait_fn(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         raise click.ClickException("Rip interrupted.") from exc
     finally:
         _restore_signal_handlers(prev_handlers)

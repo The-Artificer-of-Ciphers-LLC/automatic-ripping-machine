@@ -7,6 +7,8 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import tempfile
+import time
 from typing import Any
 
 import click
@@ -37,19 +39,41 @@ def build_launchagent_plist(
     if with_web:
         args.append("--with-web")
     log_root = Path(log_dir)
+    env_vars: dict[str, str] = {
+        "PATH": _DEFAULT_PATH,
+        "PYTHONUNBUFFERED": "1",
+    }
+    arm_cfg_file = os.environ.get("ARM_CONFIG_FILE")
+    if arm_cfg_file:
+        env_vars["ARM_CONFIG_FILE"] = arm_cfg_file
     return {
         "Label": _SERVICE_LABEL,
         "ProgramArguments": args,
-        "EnvironmentVariables": {
-            "PATH": _DEFAULT_PATH,
-            "DYLD_FALLBACK_LIBRARY_PATH": "/opt/homebrew/lib:/usr/local/lib",
-            "PYTHONUNBUFFERED": "1",
-        },
+        "EnvironmentVariables": env_vars,
         "RunAtLoad": True,
         "KeepAlive": True,
         "StandardOutPath": str(log_root / "arm-agent.stdout.log"),
         "StandardErrorPath": str(log_root / "arm-agent.stderr.log"),
     }
+
+
+def _require_darwin() -> None:
+    if sys.platform != "darwin":
+        raise click.ClickException("arm service is only supported on macOS (LaunchAgent).")
+
+
+def _atomic_write_plist(plist_path: Path, plist_data: dict[str, Any]) -> None:
+    """Write a LaunchAgent plist atomically with 0o644 permissions."""
+    fd, tmp_name = tempfile.mkstemp(prefix=".com.arm.", suffix=".plist.tmp", dir=str(plist_path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            plistlib.dump(plist_data, handle)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, plist_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _gui_domain() -> str:
@@ -71,22 +95,29 @@ def service_group() -> None:
 @click.option("--with-web", is_flag=True, help="Also serve the ARM Web UI from the LaunchAgent.")
 def service_install_cmd(with_web: bool) -> None:
     """Install and bootstrap the ARM LaunchAgent."""
+    _require_darwin()
     plist_path = _launchagent_plist_path()
     log_dir = _default_log_dir()
     plist_path.parent.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
 
     plist_data = build_launchagent_plist(sys.executable, log_dir, with_web=with_web)
-    with open(plist_path, "wb") as handle:
-        plistlib.dump(plist_data, handle)
+    _atomic_write_plist(plist_path, plist_data)
 
     subprocess.run(["launchctl", "bootout", _service_target()], capture_output=True, text=True, check=False)
-    res = subprocess.run(
-        ["launchctl", "bootstrap", _gui_domain(), str(plist_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    res = None
+    for attempt in range(3):
+        res = subprocess.run(
+            ["launchctl", "bootstrap", _gui_domain(), str(plist_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            break
+        if attempt < 2:
+            time.sleep(0.3)
+    assert res is not None
     if res.returncode != 0:
         detail = (res.stderr or res.stdout or "").strip()
         raise click.ClickException(f"launchctl bootstrap failed: {detail or res.returncode}")
@@ -96,6 +127,7 @@ def service_install_cmd(with_web: bool) -> None:
 @service_group.command("uninstall")
 def service_uninstall_cmd() -> None:
     """Bootout and remove the ARM LaunchAgent."""
+    _require_darwin()
     plist_path = _launchagent_plist_path()
     subprocess.run(["launchctl", "bootout", _service_target()], capture_output=True, text=True, check=False)
     if plist_path.exists():
@@ -106,6 +138,7 @@ def service_uninstall_cmd() -> None:
 @service_group.command("status")
 def service_status_cmd() -> None:
     """Show the current status of the ARM LaunchAgent."""
+    _require_darwin()
     plist_path = _launchagent_plist_path()
     if not plist_path.exists():
         click.echo(f"{_SERVICE_LABEL}: not installed ({plist_path} missing)")

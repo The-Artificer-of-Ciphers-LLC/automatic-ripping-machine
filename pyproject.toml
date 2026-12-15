@@ -25,6 +25,7 @@ dependencies = [
     "click",
     "rich",
     "mutagen",
+    "bcrypt",
 ]
 
 [project.optional-dependencies]
@@ -43,7 +44,6 @@ web = [
     "Flask-Login",
     "Flask-Cors",
     "Werkzeug",
-    "bcrypt",
     "waitress",
 ]
 dev = [
@@ -59,6 +59,16 @@ version = {file = "VERSION"}
 
 [tool.setuptools.packages.find]
 include = ["arm*"]
+
+[tool.setuptools.package-data]
+arm = [
+    "config/*.json",
+    "migrations/*.ini",
+    "migrations/*.py",
+    "migrations/versions/*.py",
+    "ui/templates/**/*",
+    "ui/static/**/*",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

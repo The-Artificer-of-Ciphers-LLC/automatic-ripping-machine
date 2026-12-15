@@ -89,8 +89,53 @@ def _seed_default_user_and_system_info() -> None:
                 hashed=hashed,
             )
             session.add(default_user)
+            click.echo(
+                "Warning: Seeded default Web UI credentials (admin/password). "
+                "Change the password after logging in.",
+                err=True,
+            )
         if session.query(SystemInfo).count() == 0:
             session.add(SystemInfo())
+
+
+def _chmod_safe(path: Path, mode: int) -> None:
+    """Best-effort chmod without failing on platforms/filesystems that reject it."""
+    try:
+        if path.exists():
+            os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def _read_existing_user_keys(arm_yaml: Path) -> set[str]:
+    """Return top-level keys already present in an existing user arm.yaml."""
+    if not arm_yaml.is_file():
+        return set()
+    try:
+        loaded = yaml.safe_load(arm_yaml.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            return {str(k) for k in loaded}
+    except (OSError, yaml.YAMLError):
+        pass
+    return set()
+
+
+def _apply_init_defaults(
+    cfg: dict[str, Any],
+    existing_keys: set[str],
+    path_defaults: dict[str, str],
+) -> None:
+    """Populate path and macOS defaults without clobbering existing user customizations."""
+    for key, val in path_defaults.items():
+        if key not in existing_keys or not str(cfg.get(key) or "").strip():
+            cfg[key] = val
+    if sys.platform == "darwin":
+        for key, val in _MACOS_INIT_OVERRIDES.items():
+            if key not in existing_keys:
+                cfg[key] = val
+        install_path = str(cfg.get("INSTALLPATH") or "").strip()
+        if not install_path or not Path(install_path).is_dir():
+            cfg["INSTALLPATH"] = f"{_REPO_ROOT}{os.sep}"
 
 
 @click.command("init")
@@ -125,29 +170,35 @@ def init_cmd(media_dir: Path | None, non_interactive: bool) -> None:
 
     for directory in (config_dir, log_dir, db_file.parent, raw_dir, transcode_dir, completed_dir):
         directory.mkdir(parents=True, exist_ok=True)
+    _chmod_safe(config_dir, 0o700)
 
+    existing_user_keys = _read_existing_user_keys(arm_yaml)
     cfg = dict(arm_cfg.load_config(arm_yaml))
-    cfg["RAW_PATH"] = f"{raw_dir}{os.sep}"
-    cfg["TRANSCODE_PATH"] = f"{transcode_dir}{os.sep}"
-    cfg["COMPLETED_PATH"] = f"{completed_dir}{os.sep}"
-    cfg["LOGPATH"] = f"{log_dir}{os.sep}"
-    cfg["DBFILE"] = str(db_file)
-    cfg["APPRISE"] = str(apprise_yaml)
-    if sys.platform == "darwin":
-        cfg.update(_MACOS_INIT_OVERRIDES)
-        install_path = str(cfg.get("INSTALLPATH") or "").strip()
-        if not install_path or not Path(install_path).is_dir():
-            cfg["INSTALLPATH"] = f"{_REPO_ROOT}{os.sep}"
+    _apply_init_defaults(
+        cfg,
+        existing_user_keys,
+        {
+            "RAW_PATH": f"{raw_dir}{os.sep}",
+            "TRANSCODE_PATH": f"{transcode_dir}{os.sep}",
+            "COMPLETED_PATH": f"{completed_dir}{os.sep}",
+            "LOGPATH": f"{log_dir}{os.sep}",
+            "DBFILE": str(db_file),
+            "APPRISE": str(apprise_yaml),
+        },
+    )
 
     arm_cfg.write_arm_config(cfg, arm_yaml)
     arm_cfg.reload_config(arm_yaml)
     _ensure_apprise_file(apprise_yaml)
+    _chmod_safe(arm_yaml, 0o600)
+    _chmod_safe(apprise_yaml, 0o600)
 
     db_url = f"sqlite:///{db_file}"
     migrations_dir = Path(arm_db.__file__).resolve().parent / "migrations"
     arm_db.init_db(db_url)
     arm_db.run_migrations(db_url, migrations_dir)
     _seed_default_user_and_system_info()
+    _chmod_safe(db_file, 0o600)
 
     drives: list[dict[str, Any]] = []
     try:

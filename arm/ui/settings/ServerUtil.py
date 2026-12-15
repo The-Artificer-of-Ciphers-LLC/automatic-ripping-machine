@@ -12,6 +12,12 @@ from arm.core.utils import get_macos_cpu_temp, get_volume_space
 from arm.ui import app
 from flask import flash
 
+# Prime psutil's non-blocking CPU percent baseline once at import time.
+try:
+    psutil.cpu_percent(interval=None)
+except EnvironmentError:
+    pass
+
 
 class ServerUtil():
     cpu_util = 0.0
@@ -39,7 +45,7 @@ class ServerUtil():
 
     def get_cpu_util(self):
         try:
-            self.cpu_util = psutil.cpu_percent(interval=0.1)
+            self.cpu_util = psutil.cpu_percent(interval=None)
         except EnvironmentError:
             self.cpu_util = 0
         app.logger.debug(f"Server CPU Util: {self.cpu_util}")

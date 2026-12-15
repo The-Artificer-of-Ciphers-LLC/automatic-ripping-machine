@@ -49,7 +49,7 @@ def home():
     if app.jinja_env.globals.get("armui_cfg") is None:
         ui_utils.arm_db_cfg()
         if app.jinja_env.globals.get("armui_cfg") is None:
-            app.jinja_env.globals.update(armui_cfg={"index_refresh": 2000, "database_limit": 200})
+            app.jinja_env.globals.update(armui_cfg=ui_utils._ui_settings_snapshot(None))
 
     # Get system details from Server Info and Config
     server = SystemInfo.query.filter_by(id="1").first()
@@ -105,18 +105,18 @@ def handle_exception(sent_error):
     if isinstance(sent_error, ValidationError):
         return render_template(constants.ERROR_PAGE, error=sent_error), 400
 
-    app.logger.debug(f"Error: {sent_error}", exc_info=sent_error)
+    app.logger.error(f"Error: {sent_error}", exc_info=sent_error)
+    public_msg = "An internal server error occurred."
     if request.path.startswith('/json') or request.args.get('json'):
-        app.logger.debug(f"{request.path} - {sent_error}")
         return_json = {
             'path': request.path,
-            'Error': str(sent_error)
+            'Error': public_msg
         }
         return app.response_class(response=json.dumps(return_json, indent=4, sort_keys=True),
                                   status=200,
                                   mimetype=constants.JSON_TYPE)
 
-    return render_template(constants.ERROR_PAGE, error=sent_error), 500
+    return render_template(constants.ERROR_PAGE, error=public_msg), 500
 
 
 def setup():
