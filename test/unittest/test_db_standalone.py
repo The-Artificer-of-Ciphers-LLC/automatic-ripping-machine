@@ -66,10 +66,13 @@ def test_session_scope_commits_and_rolls_back(tmp_path):
     with session_scope() as session:
         session.add(_SampleItem(name="persisted"))
 
-    with pytest.raises(ValueError):
+    def _failing_tx():
         with session_scope() as session:
             session.add(_SampleItem(name="rolled_back"))
             raise ValueError("boom")
+
+    with pytest.raises(ValueError):
+        _failing_tx()
 
     with session_scope() as session:
         names = [row.name for row in session.query(_SampleItem).all()]

@@ -238,7 +238,7 @@ class Job(Base):
                 return False
             if self.pid_hash is not None and int(proc.create_time()) != self.pid_hash:
                 return False
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             return False
         return True
 

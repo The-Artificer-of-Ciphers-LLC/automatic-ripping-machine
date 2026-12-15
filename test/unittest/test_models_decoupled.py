@@ -68,9 +68,11 @@ def test_job_pid_hash_and_is_process_alive(monkeypatch):
     assert job.is_process_alive() is False
 
 
-def test_models_work_with_standalone_db_and_query_property(tmp_path):
+def test_models_work_with_standalone_db_and_query_property(tmp_path, monkeypatch):
     from arm.db import Base, init_db, session_scope
     from arm.models import Job, SystemDrives, SystemInfo
+
+    monkeypatch.setattr(Job, "parse_udev", lambda self: None)
 
     db_path = tmp_path / "models_test.db"
     engine = init_db(f"sqlite:///{db_path}")

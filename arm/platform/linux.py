@@ -63,6 +63,32 @@ def _is_optical_device(devnode: str, properties: object) -> bool:
     )
 
 
+def _device_to_drive_info(device: object) -> Optional[OpticalDriveInfo]:
+    """Convert a pyudev block device into OpticalDriveInfo, or None if not optical."""
+    devnode = getattr(device, "device_node", None)
+    if not devnode or devnode.startswith(("/dev/loop", "/dev/nvme")):
+        return None
+    props = getattr(device, "properties", None)
+    if not _is_optical_device(devnode, props):
+        return None
+    return OpticalDriveInfo(
+        devpath=devnode,
+        raw_devpath=devnode,
+        mountpoint=None,
+        maker=_decode_udev(props.get("ID_VENDOR_ENC") or ""),
+        model=_decode_udev(props.get("ID_MODEL_ENC") or ""),
+        serial=props.get("ID_SERIAL_SHORT") or "",
+        connection=props.get("ID_BUS") or "",
+        read_cd=_udev_bool(props.get("ID_CDROM_CD")),
+        read_dvd=_udev_bool(props.get("ID_CDROM_DVD")),
+        read_bd=_udev_bool(props.get("ID_CDROM_BD")),
+        firmware=props.get("ID_REVISION") or "",
+        location=props.get("ID_PATH") or "",
+        mdisc=None,
+        serial_id=props.get("ID_SERIAL") or "",
+    )
+
+
 class LinuxPlatform:
     """Linux/Docker implementation of PlatformBackend."""
 
@@ -75,35 +101,11 @@ class LinuxPlatform:
         context = pyudev.Context()
         for device in context.list_devices(subsystem="block"):
             try:
-                devnode = device.device_node
-                if not devnode:
-                    continue
-                if devnode.startswith("/dev/loop") or devnode.startswith("/dev/nvme"):
-                    continue
-                if not _is_optical_device(devnode, device.properties):
-                    continue
-
-                props = device.properties
-                drives.append(
-                    OpticalDriveInfo(
-                        devpath=devnode,
-                        raw_devpath=devnode,
-                        mountpoint=None,
-                        maker=_decode_udev(props.get("ID_VENDOR_ENC") or ""),
-                        model=_decode_udev(props.get("ID_MODEL_ENC") or ""),
-                        serial=props.get("ID_SERIAL_SHORT") or "",
-                        connection=props.get("ID_BUS") or "",
-                        read_cd=_udev_bool(props.get("ID_CDROM_CD")),
-                        read_dvd=_udev_bool(props.get("ID_CDROM_DVD")),
-                        read_bd=_udev_bool(props.get("ID_CDROM_BD")),
-                        firmware=props.get("ID_REVISION") or "",
-                        location=props.get("ID_PATH") or "",
-                        mdisc=None,
-                        serial_id=props.get("ID_SERIAL") or "",
-                    )
-                )
+                drive_info = _device_to_drive_info(device)
+                if drive_info is not None:
+                    drives.append(drive_info)
             except Exception as err:
-                logging.error("Error processing device %s: %s", device, err, exc_info=True)
+                logging.warning("Error processing device %s: %s", device, err, exc_info=True)
         return drives
 
     def get_tray_status(self, devpath: str) -> CDS:
@@ -203,7 +205,7 @@ class LinuxPlatform:
         try:
             arm_subprocess(cmd, check=True)
         except CalledProcessError as err:
-            logging.error("Failed to %s drive '%s': %s", mode, devpath, err.stderr)
+            logging.warning("Failed to %s drive '%s': %s", mode, devpath, err.stderr)
             return False
         return True
 

@@ -405,6 +405,9 @@ def drive_remove(remove_id):
     return redirect(url_for(REDIRECT_SETTINGS))
 
 
+_SETTINGS_URL = "/settings"
+
+
 @route_settings.route('/drive/manual/<manual_id>')
 @login_required
 def drive_manual(manual_id):
@@ -414,14 +417,14 @@ def drive_manual(manual_id):
     drive = SystemDrives.query.filter_by(drive_id=manual_id).first()
     if drive is None:
         flash(f"Drive {manual_id} not found", "danger")
-        return redirect('/settings')
+        return redirect(_SETTINGS_URL)
 
     if str(drive.mount or "").startswith(("drutil:", "ioreg:")):
         drive_utils.drives_update()
         drive = SystemDrives.query.filter_by(drive_id=manual_id).first()
     if drive is None or str(drive.mount or "").startswith(("drutil:", "ioreg:")):
         flash("No disc inserted in drive (tray is empty). Insert a disc and try again.", "warning")
-        return redirect('/settings')
+        return redirect(_SETTINGS_URL)
 
     try:
         pid = ArmService().start_rip(drive.mount, background=True)
@@ -434,7 +437,7 @@ def drive_manual(manual_id):
         app.logger.error(f"error: {e}")
 
     flash(message, status)
-    return redirect('/settings')
+    return redirect(_SETTINGS_URL)
 
 
 @route_settings.route('/testapprise')

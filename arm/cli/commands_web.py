@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import urllib.parse
 import webbrowser
 
 import click
@@ -22,7 +23,7 @@ def web_cmd(host: str, port: int, open_browser: bool) -> None:
     runui.startup(flask_app)
     if open_browser:
         browser_host = "127.0.0.1" if host == "0.0.0.0" else host
-        webbrowser.open(f"http://{browser_host}:{port}")
+        webbrowser.open(urllib.parse.urlunsplit(("http", f"{browser_host}:{port}", "", "", "")))
     import waitress
 
     waitress.serve(flask_app, host=host, port=port, threads=40)

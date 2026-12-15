@@ -11,8 +11,10 @@ def test_core_metadata_and_ip_import_without_flask():
     from arm.core import constants, metadata, utils
 
     ip = utils.get_local_ip()
-    assert isinstance(ip, str) and len(ip) > 0
-    assert hasattr(metadata, "tmdb_search") and hasattr(constants, "NOTIFY_TITLE")
+    assert isinstance(ip, str)
+    assert len(ip) > 0
+    assert hasattr(metadata, "tmdb_search")
+    assert hasattr(constants, "NOTIFY_TITLE")
     assert hasattr(metadata, "call_omdb_api")
 
 

@@ -74,15 +74,14 @@ def logreader():
     logfile = request.args.get('logfile')
     if not logfile:
         raise ValidationError("logfile parameter is required")
-    full_path = os.path.join(log_path, logfile)
-    ui_utils.validate_logfile(logfile, mode, Path(full_path))
-
-    # Read only a file that resolves inside LOGPATH, then one bounded read per poll;
-    # the page asks again from X-Log-Offset (#1561, #1631).
+    # Read only a file that resolves inside LOGPATH before checking existence,
+    # then one bounded read per poll; the page asks again from X-Log-Offset (#1561, #1631).
     log_root = os.path.realpath(log_path)
+    full_path = os.path.join(log_root, logfile)
     real_path = os.path.realpath(full_path)
-    if not real_path.startswith(log_root + os.sep):
+    if os.path.commonpath([log_root, real_path]) != log_root:
         raise ValidationError("logfile is outside the log folder")
+    ui_utils.validate_logfile(logfile, mode, Path(real_path))
 
     if mode == "download":
         return send_file(real_path, as_attachment=True)

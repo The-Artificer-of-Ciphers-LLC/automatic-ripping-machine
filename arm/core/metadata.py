@@ -59,8 +59,8 @@ def call_omdb_api(title=None, year=None, imdb_id=None, plot="short"):
         logger.debug(f"omdb - {title_info}")
         if 'Error' in title_info or title_info['Response'] == "False":
             title_info = None
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
-        logger.error(f"omdb call failed with error - {_redact_key(error, omdb_api_key)}")
+    except (OSError, json.JSONDecodeError) as error:
+        logger.warning(f"omdb call failed with error - {_redact_key(error, omdb_api_key)}")
         title_info = None
     else:
         logger.debug("omdb - call was successful")
@@ -115,7 +115,7 @@ def get_omdb_poster(title=None, year=None, imdb_id=None, plot="short"):
             if 'Error' not in title_info2:
                 return title_info2['Poster'], title_info2['imdbID']
         except Exception as error:
-            logger.error(f"Failed to reach OMdb - {error}")
+            logger.warning(f"Failed to reach OMdb - {_redact_key(error, omdb_api_key)}")
 
     return None, None
 
@@ -132,28 +132,28 @@ def get_tmdb_poster(search_query=None, year=None):
 
     # if status_code is in search_results we know there was an error
     if 'status_code' in search_results:
-        logger.debug(f"get_tmdb_poster failed with error -  {search_results['status_message']}")
+        logger.debug("get_tmdb_poster failed with TMDB error response")
         return None
 
     # If movies are found return those after processing
     if search_results.get('total_results', 0) > 0:
-        logger.debug(search_results.get('total_results', 0))
         return tmdb_process_poster(search_results, poster_base)
 
     if not tmdb_api_key:
         return None
 
     # Search tmdb for tv series
-    url = f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}&query={urllib.parse.quote(str(search_query))}"
+    url = (
+        f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}"
+        f"&query={urllib.parse.quote(str(search_query or ''))}"
+    )
     try:
         response = requests.get(url, timeout=REQUEST_TIMEOUT)
         search_results = json.loads(response.text)
     except (requests.RequestException, ValueError) as err:
         logger.debug(f"get_tmdb_poster tv search failed: {_redact_key(err, tmdb_api_key)}")
         return None
-    # logger.debug(json.dumps(response.json(), indent=4, sort_keys=True))
     if search_results.get('total_results', 0) > 0:
-        logger.debug(search_results['total_results'])
         return tmdb_process_poster(search_results, poster_base)
     logger.debug("No results found")
     return None
@@ -168,13 +168,10 @@ def tmdb_process_poster(search_results, poster_base):
     """
     for media in search_results['results']:
         if media['poster_path'] is not None and 'release_date' in media:
-            released_date = re.sub(TMDB_YEAR_REGEX, "", media['release_date'])
-            logger.debug(f"{media['title']} ({released_date})- {poster_base}{media['poster_path']}")
             media['poster_url'] = f"{poster_base}{media['poster_path']}"
             media["Plot"] = media['overview']
             media['background_url'] = f"{poster_base}{media['backdrop_path']}"
             media['Type'] = "movie"
-            logger.debug(media['background_url'])
             return media
     return None
 
@@ -188,19 +185,20 @@ def tmdb_search(search_query=None, year=None):
     """
     tmdb_api_key = cfg.arm_config.get('TMDB_API_KEY') or ""
     search_results, poster_base, response = tmdb_fetch_results(search_query, year, tmdb_api_key)
-    logger.debug(f"Search results - movie - {search_results}")
     if 'status_code' in search_results:
-        logger.error(f"tmdb_fetch_results failed with error -  {search_results['status_message']}")
+        logger.error("tmdb_fetch_results returned TMDB error response")
         return None
     return_results = {}
     if search_results.get('total_results', 0) > 0:
-        logger.debug(f"tmdb_search - found {search_results.get('total_results', 0)} movies")
         return tmdb_process_results(poster_base, return_results, search_results, "movie")
     if not tmdb_api_key:
         return None
     # Search for tv series
     logger.debug("tmdb_search - movie not found, trying tv series ")
-    url = f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}&query={urllib.parse.quote(str(search_query))}"
+    url = (
+        f"https://api.themoviedb.org/3/search/tv?api_key={tmdb_api_key}"
+        f"&query={urllib.parse.quote(str(search_query or ''))}"
+    )
     try:
         response = requests.get(url, timeout=REQUEST_TIMEOUT)
         search_results = json.loads(response.text)
@@ -208,7 +206,6 @@ def tmdb_search(search_query=None, year=None):
         logger.debug(f"tmdb_search tv failed: {_redact_key(err, tmdb_api_key)}")
         return None
     if search_results.get('total_results', 0) > 0:
-        logger.debug(search_results['total_results'])
         return tmdb_process_results(poster_base, return_results, search_results, "series")
 
     # We got to here with no results give nothing back
@@ -226,7 +223,6 @@ def tmdb_process_results(poster_base, return_results, search_results, media_type
     :return: dict/json that will be returned to arm
     """
     for result in search_results['results']:
-        logger.debug(result)
         result['poster_path'] = result['poster_path'] if result['poster_path'] is not None else None
         result['release_date'] = '0000-00-00' if 'release_date' not in result else result['release_date']
         result['imdbID'] = tmdb_get_imdb(result['id'])
@@ -252,8 +248,10 @@ def tmdb_get_imdb(tmdb_id):
     tmdb_api_key = cfg.arm_config.get('TMDB_API_KEY') or ""
     if not tmdb_api_key:
         return None
-    url = f"https://api.themoviedb.org/3/movie/{tmdb_id}?api_key={tmdb_api_key}&" \
-          f"append_to_response=alternative_titles,credits,images,keywords,releases,reviews,similar,videos,external_ids"
+    url = (
+        f"https://api.themoviedb.org/3/movie/{tmdb_id}?api_key={tmdb_api_key}&"
+        "append_to_response=alternative_titles,credits,images,keywords,releases,reviews,similar,videos,external_ids"
+    )
     url_tv = f"https://api.themoviedb.org/3/tv/{tmdb_id}/external_ids?api_key={tmdb_api_key}"
     # Making a get request
     try:
@@ -264,13 +262,12 @@ def tmdb_get_imdb(tmdb_id):
             # Try tv series
             response = requests.get(url_tv, timeout=REQUEST_TIMEOUT)
             tv_json = json.loads(response.text)
-            logger.debug(tv_json)
             if 'status_code' not in tv_json:
                 return tv_json['imdb_id']
             return None
         return search_results['external_ids']['imdb_id']
     except (requests.RequestException, ValueError, KeyError) as err:
-        logger.debug(f"tmdb_get_imdb failed: {err}")
+        logger.debug(f"tmdb_get_imdb failed: {_redact_key(err, tmdb_api_key)}")
         return None
 
 
@@ -348,7 +345,7 @@ def tmdb_fetch_results(search_query, year, tmdb_api_key):
     # https://api.themoviedb.org/3/movie/78?api_key= # base url
     # Additional
     # &append_to_response=alternative_titles,changes,credits,images,keywords,lists,releases,reviews,similar,videos
-    tmdb_api_key = cfg.arm_config.get('TMDB_API_KEY') or ""
+    tmdb_api_key = tmdb_api_key or cfg.arm_config.get('TMDB_API_KEY') or ""
     if not tmdb_api_key:
         return {}, "https://image.tmdb.org/t/p/original", None
     encoded_query = urllib.parse.quote(str(search_query or ""))

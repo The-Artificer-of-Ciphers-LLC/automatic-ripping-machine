@@ -537,6 +537,34 @@ def job_dupe_check(crc_id):
     return False, None
 
 
+def _select_tmdb_metadata(func, query, year, imdb_id):
+    """Dispatch TMDB metadata lookup by ``func``."""
+    app.logger.debug(f"provider tmdb - function: {func}")
+    if func == "search":
+        return tmdb_search(str(query), str(year))
+    if func == "get_details":
+        if query:
+            app.logger.debug("provider tmdb - using: get_tmdb_poster")
+            return get_tmdb_poster(str(query), str(year))
+        if imdb_id:
+            app.logger.debug("provider tmdb - using: tmdb_find")
+            return tmdb_find(imdb_id)
+        app.logger.debug("No title or imdb provided")
+    return None
+
+
+def _select_omdb_metadata(func, query, year, imdb_id):
+    """Dispatch OMDb metadata lookup by ``func``."""
+    app.logger.debug(f"provider omdb - function: {func}")
+    if func == "search":
+        return call_omdb_api(str(query), str(year))
+    if func == "get_details":
+        return call_omdb_api(
+            title=str(query), year=str(year) if year else "", imdb_id=imdb_id or "", plot="full"
+        )
+    return None
+
+
 def metadata_selector(func, query="", year="", imdb_id=""):
     """
     Used to switch between OMDB or TMDB as the metadata provider
@@ -549,31 +577,13 @@ def metadata_selector(func, query="", year="", imdb_id=""):
 
     :return: json/dict object
     """
-    return_function = None
-    if cfg.arm_config['METADATA_PROVIDER'].lower() == "tmdb":
-        app.logger.debug(f"provider tmdb - function: {func}")
-        if func == "search":
-            return_function = tmdb_search(str(query), str(year))
-        elif func == "get_details":
-            if query:
-                app.logger.debug("provider tmdb - using: get_tmdb_poster")
-                return_function = get_tmdb_poster(str(query), str(year))
-            elif imdb_id:
-                app.logger.debug("provider tmdb - using: tmdb_find")
-                return_function = tmdb_find(imdb_id)
-            app.logger.debug("No title or imdb provided")
-
-    elif cfg.arm_config['METADATA_PROVIDER'].lower() == "omdb":
-        app.logger.debug(f"provider omdb - function: {func}")
-        if func == "search":
-            return_function = call_omdb_api(str(query), str(year))
-        elif func == "get_details":
-            return_function = call_omdb_api(
-                title=str(query), year=str(year) if year else "", imdb_id=imdb_id or "", plot="full"
-            )
-    else:
-        app.logger.debug("Unknown metadata selected")
-    return return_function
+    provider = cfg.arm_config['METADATA_PROVIDER'].lower()
+    if provider == "tmdb":
+        return _select_tmdb_metadata(func, query, year, imdb_id)
+    if provider == "omdb":
+        return _select_omdb_metadata(func, query, year, imdb_id)
+    app.logger.debug("Unknown metadata selected")
+    return None
 
 
 def fix_permissions(j_id):

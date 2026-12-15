@@ -63,13 +63,13 @@ def _require_darwin() -> None:
 
 
 def _atomic_write_plist(plist_path: Path, plist_data: dict[str, Any]) -> None:
-    """Write a LaunchAgent plist atomically with 0o644 permissions."""
+    """Write a LaunchAgent plist atomically with 0o600 permissions."""
     fd, tmp_name = tempfile.mkstemp(prefix=".com.arm.", suffix=".plist.tmp", dir=str(plist_path.parent))
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
             plistlib.dump(plist_data, handle)
-        os.chmod(tmp_path, 0o644)
+        os.chmod(tmp_path, 0o600)
         os.replace(tmp_path, plist_path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)

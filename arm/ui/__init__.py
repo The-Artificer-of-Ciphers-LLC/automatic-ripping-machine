@@ -5,6 +5,7 @@ import logging
 from logging.config import dictConfig
 import os
 from pathlib import Path
+import secrets
 import sys  # noqa: F401
 from getpass import getpass  # noqa: F401
 
@@ -97,16 +98,20 @@ def create_app(config_path: str | Path | None = None) -> Flask:
     sqlitefile = 'sqlite:///' + cfg.arm_config['DBFILE']
 
     csrf.init_app(flask_app)
-    CORS(flask_app, resources={r"/*": {"origins": "*", "send_wildcard": "False"}})
+    ws_port = cfg.arm_config.get("WEBSERVER_PORT") or 8080
+    cors_origins = cfg.arm_config.get("CORS_ORIGINS") or [
+        f"http://127.0.0.1:{ws_port}",
+        f"http://localhost:{ws_port}",
+    ]
+    CORS(flask_app, resources={r"/*": {"origins": cors_origins}})
     login_manager.init_app(flask_app)
 
     flask_app.config['SQLALCHEMY_DATABASE_URI'] = sqlitefile
     flask_app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-    flask_app.config['SECRET_KEY'] = "Big secret key"  # TODO: make this random!
+    flask_app.config['SECRET_KEY'] = os.environ.get("ARM_SECRET_KEY") or secrets.token_hex(32)
     flask_app.config['LOGIN_DISABLED'] = cfg.arm_config['DISABLE_LOGIN']
     flask_app.logger.debug(f"Disable Login: {cfg.arm_config['DISABLE_LOGIN']}")
-    os.environ["WERKZEUG_DEBUG_PIN"] = "12345"  # make this random!
-    flask_app.logger.debug("Debugging pin: " + os.environ["WERKZEUG_DEBUG_PIN"])
+    os.environ.setdefault("WERKZEUG_DEBUG_PIN", secrets.token_hex(6))
 
     db.init_app(flask_app)
     migrate.init_app(flask_app, db)

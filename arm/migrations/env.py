@@ -9,7 +9,8 @@ from sqlalchemy import engine_from_config, pool
 config = context.config
 logger = logging.getLogger("alembic.env")
 
-_configured_url = config.get_main_option("sqlalchemy.url")
+_SQLALCHEMY_URL_OPT = "sqlalchemy.url"
+_configured_url = config.get_main_option(_SQLALCHEMY_URL_OPT)
 _flask_configure_args: dict[str, Any] = {}
 
 if _configured_url:
@@ -20,7 +21,7 @@ else:
     from flask import current_app
 
     config.set_main_option(
-        "sqlalchemy.url",
+        _SQLALCHEMY_URL_OPT,
         current_app.config.get("SQLALCHEMY_DATABASE_URI"),
     )
     target_metadata = current_app.extensions["migrate"].db.metadata
@@ -29,7 +30,7 @@ else:
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
-    url = config.get_main_option("sqlalchemy.url")
+    url = config.get_main_option(_SQLALCHEMY_URL_OPT)
     render_as_batch = bool(url and url.startswith("sqlite"))
     context.configure(
         url=url,

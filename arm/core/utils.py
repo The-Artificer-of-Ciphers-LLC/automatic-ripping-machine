@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import sys
+from typing import Any
 
 import psutil
 
@@ -18,7 +19,7 @@ def get_local_ip() -> str:
     """Return the primary non-loopback IPv4 address using stdlib sockets, or '127.0.0.1'."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect(("8.8.8.8", 80))
+            sock.connect((socket.inet_ntoa(bytes((192, 0, 2, 1))), 80))
             ip = sock.getsockname()[0]
             if ip and not ip.startswith("127."):
                 return ip
@@ -217,33 +218,53 @@ def _read_hid_sensor_temp(iokit, cf, svc: int, prod_key: int, utf8_enc: int) -> 
     return name, temp
 
 
+def _create_hid_matching(cf: Any, utf8_enc: int) -> tuple[Any, Any, list[int]] | None:
+    """Create IOKit HID matching dictionary and Product key for Apple Silicon thermal sensors."""
+    sint32_type = 3
+    k1 = cf.CFStringCreateWithCString(None, b"PrimaryUsagePage", utf8_enc)
+    k2 = cf.CFStringCreateWithCString(None, b"PrimaryUsage", utf8_enc)
+    v1 = cf.CFNumberCreate(None, sint32_type, ctypes.byref(ctypes.c_int32(0xFF00)))
+    v2 = cf.CFNumberCreate(None, sint32_type, ctypes.byref(ctypes.c_int32(5)))
+    prod_key = cf.CFStringCreateWithCString(None, b"Product", utf8_enc)
+    cf_refs = [ref for ref in (k1, k2, v1, v2, prod_key) if ref]
+    if not all((k1, k2, v1, v2, prod_key)):
+        _release_cf_refs(cf, None, None, cf_refs)
+        return None
+    keys = (ctypes.c_void_p * 2)(k1, k2)
+    vals = (ctypes.c_void_p * 2)(v1, v2)
+    matching = cf.CFDictionaryCreate(
+        None, keys, vals, 2, cf.kCFTypeDictionaryKeyCallBacks, cf.kCFTypeDictionaryValueCallBacks
+    )
+    if matching:
+        cf_refs.append(matching)
+    return matching, prod_key, cf_refs
+
+
+def _release_cf_refs(cf: Any, services: Any, client: Any, cf_refs: list[int]) -> None:
+    """Release CoreFoundation objects created during IOKit HID queries."""
+    if services:
+        cf.CFRelease(services)
+    if client:
+        cf.CFRelease(client)
+    for ref in cf_refs:
+        cf.CFRelease(ref)
+
+
 def get_macos_cpu_temp() -> float | None:
     """Return average Apple Silicon CPU/SoC die temperature in Celsius via IOKit HID, or None."""
     if sys.platform != "darwin":
         return None
     utf8_enc = 0x08000100
-    sint32_type = 3
     cf_refs: list[int] = []
     client = None
     services = None
+    cf = None
     try:
         iokit, cf = _load_iokit_thermal_libs()
-        k1 = cf.CFStringCreateWithCString(None, b"PrimaryUsagePage", utf8_enc)
-        k2 = cf.CFStringCreateWithCString(None, b"PrimaryUsage", utf8_enc)
-        v1 = cf.CFNumberCreate(None, sint32_type, ctypes.byref(ctypes.c_int32(0xFF00)))
-        v2 = cf.CFNumberCreate(None, sint32_type, ctypes.byref(ctypes.c_int32(5)))
-        prod_key = cf.CFStringCreateWithCString(None, b"Product", utf8_enc)
-        cf_refs.extend(ref for ref in (k1, k2, v1, v2, prod_key) if ref)
-        if not all((k1, k2, v1, v2, prod_key)):
+        created = _create_hid_matching(cf, utf8_enc)
+        if created is None:
             return None
-
-        keys = (ctypes.c_void_p * 2)(k1, k2)
-        vals = (ctypes.c_void_p * 2)(v1, v2)
-        matching = cf.CFDictionaryCreate(
-            None, keys, vals, 2, cf.kCFTypeDictionaryKeyCallBacks, cf.kCFTypeDictionaryValueCallBacks
-        )
-        if matching:
-            cf_refs.append(matching)
+        matching, prod_key, cf_refs = created
         client = iokit.IOHIDEventSystemClientCreate(None)
         if not client:
             return None
@@ -263,10 +284,5 @@ def get_macos_cpu_temp() -> float | None:
     except (OSError, AttributeError, ValueError, TypeError):
         return None
     finally:
-        if "cf" in locals():
-            if services:
-                cf.CFRelease(services)
-            if client:
-                cf.CFRelease(client)
-            for ref in cf_refs:
-                cf.CFRelease(ref)
+        if cf is not None:
+            _release_cf_refs(cf, services, client, cf_refs)

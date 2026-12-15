@@ -51,6 +51,10 @@ class ArmConfigPaths:
     music_dir: Path
 
 
+_MACOS_APP_SUPPORT = "Application Support"
+_ARM_YAML_FILENAME = "arm.yaml"
+
+
 def default_config_paths(platform_name: str | None = None) -> ArmConfigPaths:
     """Return OS-appropriate default paths for ARM config, DB, logs, and media."""
     target = (platform_name or sys.platform).lower()
@@ -62,14 +66,14 @@ def default_config_paths(platform_name: str | None = None) -> ArmConfigPaths:
             config_dir = Path(mac_dirs.user_config_dir)
             log_dir = Path(mac_dirs.user_log_dir)
         except ImportError:
-            config_dir = home / "Library" / "Application Support" / "ARM"
+            config_dir = home / "Library" / _MACOS_APP_SUPPORT / "ARM"
             log_dir = home / "Library" / "Logs" / "ARM"
-        if "Application Support" not in str(config_dir):
-            config_dir = home / "Library" / "Application Support" / "ARM"
+        if _MACOS_APP_SUPPORT not in str(config_dir):
+            config_dir = home / "Library" / _MACOS_APP_SUPPORT / "ARM"
         movies_dir = home / "Movies" / "ARM"
         return ArmConfigPaths(
             config_dir=config_dir,
-            arm_yaml=config_dir / "arm.yaml",
+            arm_yaml=config_dir / _ARM_YAML_FILENAME,
             apprise_yaml=config_dir / "apprise.yaml",
             abcde_conf=config_dir / "abcde.conf",
             db_file=config_dir / "arm.db",
@@ -84,7 +88,7 @@ def default_config_paths(platform_name: str | None = None) -> ArmConfigPaths:
     config_dir = Path("/etc/arm/config")
     return ArmConfigPaths(
         config_dir=config_dir,
-        arm_yaml=config_dir / "arm.yaml",
+        arm_yaml=config_dir / _ARM_YAML_FILENAME,
         apprise_yaml=config_dir / "apprise.yaml",
         abcde_conf=config_dir / "abcde.conf",
         db_file=Path("/home/arm/db/arm.db"),
@@ -230,7 +234,7 @@ def _load_comments() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-_VALID_CONFIG_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_VALID_CONFIG_KEY_RE = re.compile(r"^[A-Za-z_]\w*$")
 
 
 def _format_arm_value(key: str, value: Any) -> str:

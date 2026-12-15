@@ -67,7 +67,7 @@ def _digihub_active_rules(raw_plist: str) -> list[str] | None:
     """Parse ``defaults export com.apple.digihub -`` output and return active (non-Ignore) rule keys."""
     try:
         parsed = plistlib.loads(raw_plist.encode("utf-8"))
-    except (plistlib.InvalidFileException, ValueError):
+    except ValueError:
         return None
     if not isinstance(parsed, dict):
         return None
@@ -84,7 +84,7 @@ def _pid_matches_hash(pid: int, pid_hash: int | None) -> bool:
         return True
     try:
         return int(psutil.Process(int(pid)).create_time()) == int(pid_hash)
-    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, ValueError):
+    except (psutil.NoSuchProcess, psutil.AccessDenied, ValueError):
         return False
 
 
@@ -327,6 +327,31 @@ class ArmService:
             rows = session.query(SystemDrives).order_by(SystemDrives.drive_id).all()
             return [_serialize_drive(row, _safe_tray_status(row.mount, bool(row.stale))) for row in rows]
 
+    def _build_rip_env(
+        self,
+        mode: str | None,
+        skip_transcode: bool | None,
+        eject: bool | None,
+    ) -> dict[str, str] | None:
+        if mode is None and skip_transcode is None and eject is None and self._config_path is None:
+            return None
+        env = os.environ.copy()
+        if self._config_path is not None:
+            env["ARM_CONFIG_FILE"] = str(self._config_path)
+        if mode is not None:
+            norm_mode = mode.lower()
+            if norm_mode in ("auto", "manual"):
+                env["ARM_DRIVE_MODE"] = norm_mode
+            elif norm_mode in ("mkv", "backup", "backup_dvd"):
+                env["ARM_RIPMETHOD"] = norm_mode
+            else:
+                raise ValueError(f"Unsupported rip mode: {mode!r}")
+        if skip_transcode is not None:
+            env["ARM_SKIP_TRANSCODE"] = "true" if skip_transcode else "false"
+        if eject is not None:
+            env["ARM_AUTO_EJECT"] = "true" if eject else "false"
+        return env
+
     def start_rip(
         self,
         devpath: str,
@@ -338,22 +363,8 @@ class ArmService:
         """Spawn ``arm.ripper.main`` for ``devpath`` without shell wrappers."""
         cmd = [sys.executable, "-m", "arm.ripper.main", "-d", devpath]
         popen_kwargs: dict[str, Any] = {}
-        if mode is not None or skip_transcode is not None or eject is not None or self._config_path is not None:
-            env = os.environ.copy()
-            if self._config_path is not None:
-                env["ARM_CONFIG_FILE"] = str(self._config_path)
-            if mode is not None:
-                norm_mode = mode.lower()
-                if norm_mode in ("auto", "manual"):
-                    env["ARM_DRIVE_MODE"] = norm_mode
-                elif norm_mode in ("mkv", "backup", "backup_dvd"):
-                    env["ARM_RIPMETHOD"] = norm_mode
-                else:
-                    raise ValueError(f"Unsupported rip mode: {mode!r}")
-            if skip_transcode is not None:
-                env["ARM_SKIP_TRANSCODE"] = "true" if skip_transcode else "false"
-            if eject is not None:
-                env["ARM_AUTO_EJECT"] = "true" if eject else "false"
+        env = self._build_rip_env(mode, skip_transcode, eject)
+        if env is not None:
             popen_kwargs["env"] = env
         if background:
             popen_kwargs["start_new_session"] = True
@@ -595,55 +606,64 @@ class ArmService:
                 results.append(_check("bin_abcde", "skip", "Optional on macOS (AUDIO_RIPPER != abcde)"))
         return results
 
-    def _doctor_makemkv(self, plat: Any) -> list[dict[str, str]]:
-        """Check MakeMKV binary, license key, quarantine attribute, and Apple Silicon architecture."""
-        results: list[dict[str, str]] = []
-        mkv_bin = plat.resolve_makemkv_binary()
-        if mkv_bin:
-            results.append(_check("makemkv_bin", "ok", str(mkv_bin)))
-        else:
-            results.append(_check("makemkv_bin", "warn", "makemkvcon not found"))
-
-        settings_path = plat.makemkv_settings_path()
+    @staticmethod
+    def _check_makemkv_key(settings_path: Path) -> dict[str, str]:
         try:
-            if settings_path.is_file():
-                content = settings_path.read_text(encoding="utf-8", errors="replace")
-                has_key = "app_Key" in content
-            else:
-                has_key = False
-            results.append(
-                _check(
-                    "makemkv_key",
-                    "ok" if has_key else "warn",
-                    f"app_Key configured in {settings_path}" if has_key else f"app_Key not found in {settings_path}",
-                )
+            has_key = (
+                "app_Key" in settings_path.read_text(encoding="utf-8", errors="replace")
+                if settings_path.is_file()
+                else False
+            )
+            return _check(
+                "makemkv_key",
+                "ok" if has_key else "warn",
+                f"app_Key configured in {settings_path}" if has_key else f"app_Key not found in {settings_path}",
             )
         except PermissionError:
-            results.append(_check("makemkv_key", "warn", f"Cannot read {settings_path} (permission denied)"))
+            return _check("makemkv_key", "warn", f"Cannot read {settings_path} (permission denied)")
         except OSError:
-            results.append(_check("makemkv_key", "warn", f"app_Key not found in {settings_path}"))
+            return _check("makemkv_key", "warn", f"app_Key not found in {settings_path}")
 
+    @staticmethod
+    def _check_makemkv_quarantine() -> dict[str, str]:
+        app_path = Path("/Applications/MakeMKV.app")
+        if not app_path.exists():
+            return _check("makemkv_quarantine", "skip", "/Applications/MakeMKV.app not present")
+        quarantine = _run_quiet(["xattr", "-p", "com.apple.quarantine", str(app_path)])
+        if not quarantine:
+            return _check("makemkv_quarantine", "ok", "No quarantine attribute")
+        if _is_quarantine_approved(quarantine):
+            return _check("makemkv_quarantine", "ok", "Gatekeeper approved")
+        return _check(
+            "makemkv_quarantine",
+            "warn",
+            "com.apple.quarantine attribute is set (open MakeMKV.app once)",
+        )
+
+    def _doctor_makemkv(self, plat: Any) -> list[dict[str, str]]:
+        """Check MakeMKV binary, license key, quarantine attribute, and Apple Silicon architecture."""
+        mkv_bin = plat.resolve_makemkv_binary()
+        results = [
+            _check("makemkv_bin", "ok", str(mkv_bin))
+            if mkv_bin
+            else _check("makemkv_bin", "warn", "makemkvcon not found"),
+            self._check_makemkv_key(plat.makemkv_settings_path()),
+        ]
         if sys.platform == "darwin":
-            app_path = Path("/Applications/MakeMKV.app")
-            if app_path.exists():
-                quarantine = _run_quiet(["xattr", "-p", "com.apple.quarantine", str(app_path)])
-                if not quarantine:
-                    results.append(_check("makemkv_quarantine", "ok", "No quarantine attribute"))
-                elif _is_quarantine_approved(quarantine):
-                    results.append(_check("makemkv_quarantine", "ok", "Gatekeeper approved"))
-                else:
-                    results.append(
-                        _check(
-                            "makemkv_quarantine",
-                            "warn",
-                            "com.apple.quarantine attribute is set (open MakeMKV.app once)",
-                        )
-                    )
-            else:
-                results.append(_check("makemkv_quarantine", "skip", "/Applications/MakeMKV.app not present"))
-
+            results.append(self._check_makemkv_quarantine())
             if platform.machine() == "arm64" and mkv_bin:
                 results.append(_check_macos_arch("makemkv_arch", mkv_bin))
+        return results
+
+    @staticmethod
+    def _check_darwin_encoder_arches(hb_cli: str, ff_cli: str) -> list[dict[str, str]]:
+        if platform.machine() != "arm64":
+            return []
+        results: list[dict[str, str]] = []
+        for check_name, cli_name in (("handbrake_arch", hb_cli), ("ffmpeg_arch", ff_cli)):
+            resolved = _resolve_executable(cli_name)
+            if resolved:
+                results.append(_check_macos_arch(check_name, resolved))
         return results
 
     def _doctor_encoders(self, plat: Any, cfg_data: dict[str, Any]) -> list[dict[str, str]]:
@@ -657,13 +677,7 @@ class ArmService:
                 f"vt_h264={caps.vt_h264}, vt_h265={caps.vt_h265}, vt_h265_10bit={caps.vt_h265_10bit}"
             )
             results = [_check("videotoolbox", "ok" if vt_ok else "warn", detail)]
-            if platform.machine() == "arm64":
-                hb_path = _resolve_executable(hb_cli)
-                if hb_path:
-                    results.append(_check_macos_arch("handbrake_arch", hb_path))
-                ff_path = _resolve_executable(ff_cli)
-                if ff_path:
-                    results.append(_check_macos_arch("ffmpeg_arch", ff_path))
+            results.extend(self._check_darwin_encoder_arches(hb_cli, ff_cli))
             return results
         hw_ok = caps.nvenc or caps.qsv or caps.vcn
         detail = f"nvenc={caps.nvenc}, qsv={caps.qsv}, vcn={caps.vcn}"
