@@ -13,7 +13,7 @@ import arm.db as arm_db
 from arm.models.job import Job, JobState
 from arm.models.system_drives import SystemDrives
 from arm.models.track import Track
-from arm.platform.base import CDS, HwEncoderCapabilities, OpticalDriveInfo
+from arm.os_platform.base import CDS, HwEncoderCapabilities, OpticalDriveInfo
 
 
 @pytest.fixture(autouse=True)
@@ -335,6 +335,7 @@ def test_run_doctor_darwin_skips_abcde_unless_configured_and_linux_uses_cdparano
     # Darwin without abcde in PATH and AUDIO_RIPPER=native -> bin_abcde is skipped
     monkeypatch.setattr(svc_mod.sys, "platform", "darwin")
     monkeypatch.setattr(svc_mod.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(svc_mod.ArmService, "get_config", lambda self: {"AUDIO_RIPPER": "native"})
     monkeypatch.setattr(
         svc_mod.shutil,
         "which",

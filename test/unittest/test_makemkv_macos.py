@@ -76,7 +76,7 @@ def test_update_makemkv_key_network_failure_returns_false(monkeypatch, tmp_path)
 
 
 def test_macos_resolve_makemkv_disc_arg_maps_rdisk_to_disc_index(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     drv_output = 'DRV:0,2,999,0,"BD-RE HL-DT-ST","","/dev/rdisk2"\nDRV:1,2,999,0,"DVD-ROM","","/dev/rdisk4"\n'
     monkeypatch.setattr("subprocess.check_output", lambda *a, **kw: drv_output.encode())
@@ -84,7 +84,7 @@ def test_macos_resolve_makemkv_disc_arg_maps_rdisk_to_disc_index(monkeypatch):
 
 
 def test_macos_resolve_makemkv_disc_arg_falls_back_to_f_list(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     def fake_check_output(cmd, *a, **kw):
         if "info" in cmd:
@@ -98,7 +98,7 @@ def test_macos_resolve_makemkv_disc_arg_falls_back_to_f_list(monkeypatch):
 
 
 def test_macos_resolve_makemkv_disc_arg_falls_back_to_dev_rdisk_on_error(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     def raise_oserror(*a, **kw):
         raise FileNotFoundError("makemkvcon not found")

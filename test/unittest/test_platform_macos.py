@@ -10,14 +10,14 @@ import pytest
 
 
 def test_macos_implements_platform_backend_protocol():
-    from arm.platform.base import PlatformBackend
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.base import PlatformBackend
+    from arm.os_platform.macos import MacOSPlatform
 
     assert isinstance(MacOSPlatform(), PlatformBackend)
 
 
 def test_macos_normalize_device_paths_and_syslog():
-    from arm.platform.macos import MacOSPlatform, normalize_device_path
+    from arm.os_platform.macos import MacOSPlatform, normalize_device_path
 
     assert normalize_device_path("disk2") == ("/dev/disk2", "/dev/rdisk2")
     assert normalize_device_path("/dev/disk2") == ("/dev/disk2", "/dev/rdisk2")
@@ -27,7 +27,7 @@ def test_macos_normalize_device_paths_and_syslog():
 
 
 def test_macos_normalize_volume_path_via_diskutil(monkeypatch):
-    from arm.platform.macos import normalize_device_path
+    from arm.os_platform.macos import normalize_device_path
 
     plist_bytes = plistlib.dumps({"DeviceIdentifier": "disk5", "DeviceNode": "/dev/disk5"})
 
@@ -40,7 +40,7 @@ def test_macos_normalize_volume_path_via_diskutil(monkeypatch):
 
 
 def test_macos_normalize_invalid_path_raises(monkeypatch):
-    from arm.platform.macos import normalize_device_path
+    from arm.os_platform.macos import normalize_device_path
 
     monkeypatch.setattr(
         "subprocess.run",
@@ -53,7 +53,7 @@ def test_macos_normalize_invalid_path_raises(monkeypatch):
 
 
 def test_macos_list_optical_drives_parses_ioreg_and_diskutil(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     bd_ioreg = plistlib.dumps(
         [
@@ -117,8 +117,8 @@ def test_macos_list_optical_drives_parses_ioreg_and_diskutil(monkeypatch):
 
 
 def test_macos_get_tray_status(monkeypatch):
-    from arm.platform.base import CDS
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.base import CDS
+    from arm.os_platform.macos import MacOSPlatform
 
     # Case 1: OpticalMediaType present in diskutil -> DISC_OK
     monkeypatch.setattr(
@@ -154,7 +154,7 @@ def test_macos_get_tray_status(monkeypatch):
 
 
 def test_macos_probe_disc_bluray_dvd_and_music(monkeypatch, tmp_path):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     # Blu-ray with BDMV
     bd_mount = tmp_path / "BLURAY"
@@ -235,7 +235,7 @@ def test_macos_probe_disc_bluray_dvd_and_music(monkeypatch, tmp_path):
 
 
 def test_macos_ensure_mounted(monkeypatch, tmp_path):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     mount_dir = tmp_path / "DISC"
     mount_dir.mkdir()
@@ -262,7 +262,7 @@ def test_macos_ensure_mounted(monkeypatch, tmp_path):
 
 
 def test_macos_unmount_uses_unmountdisk_not_eject(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     calls = []
     monkeypatch.setattr(
@@ -278,10 +278,10 @@ def test_macos_unmount_uses_unmountdisk_not_eject(monkeypatch):
 
 
 def test_macos_eject_modes(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     calls = []
-    monkeypatch.setattr("arm.platform.macos._resolve_drutil_index", lambda _dev: None)
+    monkeypatch.setattr("arm.os_platform.macos._resolve_drutil_index", lambda _dev: None)
     monkeypatch.setattr(
         "subprocess.run",
         lambda cmd, **kw: calls.append(cmd) or type("R", (), {"returncode": 0, "stdout": b""})(),
@@ -299,7 +299,7 @@ def test_macos_eject_modes(monkeypatch):
 
 
 def test_macos_makemkv_paths(monkeypatch, tmp_path):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     platform = MacOSPlatform()
     assert platform.makemkv_settings_path() == Path.home() / "Library" / "MakeMKV" / "settings.conf"
@@ -315,7 +315,7 @@ def test_macos_makemkv_paths(monkeypatch, tmp_path):
 
 
 def test_macos_inhibit_sleep_runs_caffeinate(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     events = []
 
@@ -345,8 +345,8 @@ def test_macos_inhibit_sleep_runs_caffeinate(monkeypatch):
 
 
 def test_macos_stubs_behave_safely():
-    from arm.platform.base import HwEncoderCapabilities
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.base import HwEncoderCapabilities
+    from arm.os_platform.macos import MacOSPlatform
 
     platform = MacOSPlatform()
     assert isinstance(platform.detect_hw_encoders("HandBrakeCLI", "ffmpeg"), HwEncoderCapabilities)
@@ -357,7 +357,7 @@ def test_macos_stubs_behave_safely():
 
 
 def test_macos_probe_disc_and_ensure_mounted_check_child_slices(monkeypatch, tmp_path):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     slice_mount = tmp_path / "HYBRID_CD"
     slice_mount.mkdir()
@@ -407,7 +407,7 @@ def test_macos_probe_disc_and_ensure_mounted_check_child_slices(monkeypatch, tmp
 
 def test_macos_list_optical_drives_discovers_empty_tray_via_ioreg_and_drutil(monkeypatch):
     """Empty-tray optical drives without BSD Name are discovered via ioreg + drutil and deduplicated."""
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     bd_services_plist = plistlib.dumps(
         [
@@ -456,8 +456,8 @@ def test_macos_list_optical_drives_discovers_empty_tray_via_ioreg_and_drutil(mon
 
 def test_macos_empty_tray_status_and_eject_use_drutil_drive_index(monkeypatch):
     """get_tray_status and eject use `drutil -drive <idx>` for empty-tray placeholders."""
-    from arm.platform.base import CDS
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.base import CDS
+    from arm.os_platform.macos import MacOSPlatform
 
     cmds: list[list[str]] = []
 

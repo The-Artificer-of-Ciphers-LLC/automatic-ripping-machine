@@ -378,3 +378,7 @@ JSON_URL: ""
 # File location of your apprise.yaml file
 # Leave blank to disable
 APPRISE: ""
+
+# Optional comma-separated list (or YAML list) of allowed CORS origins for the Web UI.
+# Leave blank to restrict CORS to localhost / 127.0.0.1 on WEBSERVER_PORT.
+CORS_ORIGINS: ""

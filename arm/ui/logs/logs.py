@@ -9,7 +9,7 @@ Covers
 import os
 from pathlib import Path
 from flask_login import LoginManager, login_required  # noqa: F401
-from flask import render_template, request, Blueprint, send_file, session
+from flask import render_template, request, Blueprint, send_from_directory, session
 from werkzeug.routing import ValidationError
 
 import arm.ui.utils as ui_utils
@@ -79,12 +79,12 @@ def logreader():
     log_root = os.path.realpath(log_path)
     full_path = os.path.join(log_root, logfile)
     real_path = os.path.realpath(full_path)
-    if os.path.commonpath([log_root, real_path]) != log_root:
+    if not real_path.startswith(log_root + os.sep):
         raise ValidationError("logfile is outside the log folder")
     ui_utils.validate_logfile(logfile, mode, Path(real_path))
 
     if mode == "download":
-        return send_file(real_path, as_attachment=True)
+        return send_from_directory(log_root, os.path.relpath(real_path, log_root), as_attachment=True)
     if mode not in ("armcat", "full"):
         # No mode - error out
         raise ValidationError

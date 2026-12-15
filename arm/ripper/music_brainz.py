@@ -107,7 +107,7 @@ def get_disc_id(disc):
         raise RuntimeError("libdiscid is not available on this system")
     devpath = disc.devpath
     if sys.platform == "darwin":
-        from arm.platform.macos import normalize_device_path
+        from arm.os_platform.macos import normalize_device_path
         try:
             _, devpath = normalize_device_path(devpath)
         except ValueError:

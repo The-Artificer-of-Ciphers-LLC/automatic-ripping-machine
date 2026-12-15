@@ -46,7 +46,7 @@ def test_macos_diskarbitration_callbacks_wrap_as_pyobjc_closures():
     """All 3 DiskArbitration registration functions accept `_wrap_da_callback` closures."""
     import DiskArbitration as DA
 
-    from arm.platform.macos_watcher import _wrap_da_callback
+    from arm.os_platform.macos_watcher import _wrap_da_callback
 
     for reg_fn in (
         DA.DARegisterDiskAppearedCallback,

@@ -16,17 +16,23 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from mutagen import MutagenError
-from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TRCK
-from mutagen.mp3 import MP3
-from mutagen.mp4 import MP4, MP4Cover
+try:
+    from mutagen import MutagenError
+    from mutagen.flac import FLAC, Picture
+    from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TRCK
+    from mutagen.mp3 import MP3
+    from mutagen.mp4 import MP4, MP4Cover
+except ImportError:  # pragma: no cover - optional on Linux/Docker abcde setups
+    MutagenError = RuntimeError  # type: ignore[assignment,misc]
+    FLAC = Picture = None  # type: ignore[assignment,misc]
+    APIC = ID3 = TALB = TDRC = TIT2 = TPE1 = TRCK = None  # type: ignore[assignment,misc]
+    MP3 = MP4 = MP4Cover = None  # type: ignore[assignment,misc]
 
 import arm.config.config as cfg
 from arm.core.progress import JobProgressReporter
 from arm.core.utils import safe_path_component
 from arm.models.job import JobState
-from arm.platform import get_platform
+from arm.os_platform import get_platform
 from arm.ripper.utils import database_updater
 
 _MAX_COVER_ART_BYTES = 10 * 1024 * 1024
@@ -195,6 +201,73 @@ def _encoder_command(audio_format: str, wav_path: Path, out_path: Path) -> list[
     raise ValueError(f"Unsupported AUDIO_FORMAT: {audio_format!r}")
 
 
+def _tag_flac(
+    path: Path, track_title: str, artist: str, album: str, track_num: int, total: int, year: str,
+    cover_art: tuple[bytes, str] | None,
+) -> None:
+    if FLAC is None or Picture is None:
+        raise RuntimeError("mutagen is required for native audio tagging")
+
+    audio = FLAC(path)
+    audio["TITLE"] = track_title
+    audio["ARTIST"] = artist
+    audio["ALBUM"] = album
+    audio["TRACKNUMBER"] = str(track_num)
+    audio["TRACKTOTAL"] = str(total)
+    if year:
+        audio["DATE"] = year
+    if cover_art is not None:
+        if hasattr(audio, "clear_pictures"):
+            audio.clear_pictures()
+        pic = Picture()
+        pic.type = 3
+        pic.mime = cover_art[1]
+        pic.data = cover_art[0]
+        audio.add_picture(pic)
+    audio.save()
+
+
+def _tag_mp3(
+    path: Path, track_title: str, artist: str, album: str, track_num: int, total: int, year: str,
+    cover_art: tuple[bytes, str] | None,
+) -> None:
+    if MP3 is None or ID3 is None:
+        raise RuntimeError("mutagen is required for native audio tagging")
+
+    audio = MP3(path, ID3=ID3)
+    if audio.tags is None:
+        audio.add_tags()
+    audio.tags.add(TIT2(encoding=3, text=track_title))
+    audio.tags.add(TPE1(encoding=3, text=artist))
+    audio.tags.add(TALB(encoding=3, text=album))
+    audio.tags.add(TRCK(encoding=3, text=f"{track_num}/{total}"))
+    if year:
+        audio.tags.add(TDRC(encoding=3, text=year))
+    if cover_art is not None:
+        audio.tags.add(APIC(encoding=3, mime=cover_art[1], type=3, desc="Cover", data=cover_art[0]))
+    audio.save()
+
+
+def _tag_mp4(
+    path: Path, track_title: str, artist: str, album: str, track_num: int, total: int, year: str,
+    cover_art: tuple[bytes, str] | None,
+) -> None:
+    if MP4 is None or MP4Cover is None:
+        raise RuntimeError("mutagen is required for native audio tagging")
+
+    audio = MP4(path)
+    audio["\xa9nam"] = [track_title]
+    audio["\xa9ART"] = [artist]
+    audio["\xa9alb"] = [album]
+    audio["trkn"] = [(track_num, total)]
+    if year:
+        audio["\xa9day"] = [year]
+    if cover_art is not None:
+        fmt = MP4Cover.FORMAT_PNG if cover_art[1] == "image/png" else MP4Cover.FORMAT_JPEG
+        audio["covr"] = [MP4Cover(cover_art[0], imageformat=fmt)]
+    audio.save()
+
+
 def tag_audio_file(
     path: Path,
     *,
@@ -208,56 +281,19 @@ def tag_audio_file(
     cover_art: tuple[bytes, str] | None = None,
 ) -> None:
     """Write metadata tags and optional cover art to an encoded audio file."""
-    if audio_format == "flac":
-        audio = FLAC(path)
-        audio["TITLE"] = track_title
-        audio["ARTIST"] = artist
-        audio["ALBUM"] = album
-        audio["TRACKNUMBER"] = str(track_number)
-        audio["TRACKTOTAL"] = str(total_tracks)
-        if year:
-            audio["DATE"] = year
-        if cover_art is not None:
-            if hasattr(audio, "clear_pictures"):
-                audio.clear_pictures()
-            pic = Picture()
-            pic.type = 3
-            pic.mime = cover_art[1]
-            pic.data = cover_art[0]
-            audio.add_picture(pic)
-        audio.save()
-        return
-
-    if audio_format == "mp3":
-        audio = MP3(path, ID3=ID3)
-        if audio.tags is None:
-            audio.add_tags()
-        audio.tags.add(TIT2(encoding=3, text=track_title))
-        audio.tags.add(TPE1(encoding=3, text=artist))
-        audio.tags.add(TALB(encoding=3, text=album))
-        audio.tags.add(TRCK(encoding=3, text=f"{track_number}/{total_tracks}"))
-        if year:
-            audio.tags.add(TDRC(encoding=3, text=year))
-        if cover_art is not None:
-            audio.tags.add(APIC(encoding=3, mime=cover_art[1], type=3, desc="Cover", data=cover_art[0]))
-        audio.save()
-        return
-
-    if audio_format in ("alac", "aac"):
-        audio = MP4(path)
-        audio["\xa9nam"] = [track_title]
-        audio["\xa9ART"] = [artist]
-        audio["\xa9alb"] = [album]
-        audio["trkn"] = [(track_number, total_tracks)]
-        if year:
-            audio["\xa9day"] = [year]
-        if cover_art is not None:
-            fmt = MP4Cover.FORMAT_PNG if cover_art[1] == "image/png" else MP4Cover.FORMAT_JPEG
-            audio["covr"] = [MP4Cover(cover_art[0], imageformat=fmt)]
-        audio.save()
-        return
-
-    raise ValueError(f"Unsupported AUDIO_FORMAT for tagging: {audio_format!r}")
+    handlers = {
+        "flac": _tag_flac,
+        "mp3": _tag_mp3,
+        "alac": _tag_mp4,
+        "aac": _tag_mp4,
+    }
+    handler = handlers.get(audio_format)
+    if handler is None:
+        raise ValueError(f"Unsupported AUDIO_FORMAT for tagging: {audio_format!r}")
+    try:
+        handler(path, track_title, artist, album, track_number, total_tracks, year, cover_art)
+    except MutagenError as exc:
+        raise RuntimeError(f"Audio tagging failed: {exc}") from exc
 
 
 def _rip_wavs(devpath: str, work_dir: Path, log_path: Path) -> list[Path]:
@@ -344,7 +380,7 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
         get_platform().unmount_for_raw_access(job.devpath, force=True)
         rip_dev = job.devpath
         if sys.platform == "darwin":
-            from arm.platform.macos import normalize_device_path
+            from arm.os_platform.macos import normalize_device_path
             try:
                 _, rip_dev = normalize_device_path(job.devpath)
             except ValueError:
@@ -399,7 +435,7 @@ def rip_audio_native(job: Any, logfile: str | Path) -> bool:
         database_updater({"status": JobState.IDLE.value, "path": str(dest_dir)}, job)
         logging.info("Native audio rip completed: %s (%d tracks)", dest_dir, total_tracks)
         return True
-    except (OSError, RuntimeError, ValueError, MutagenError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         err = f"Native audio rip failed: {exc}"
         logging.error(err)
         database_updater({"status": JobState.FAILURE.value, "errors": err}, job)

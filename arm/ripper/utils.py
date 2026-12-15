@@ -25,8 +25,8 @@ import psutil
 import arm.config.config as cfg
 from arm.core.progress import JobProgressReporter
 from arm.core.utils import clean_for_filename, ensure_within_dir, get_local_ip, safe_path_component  # noqa: F401
-from arm.platform import get_platform
-from arm.platform.macos import normalize_device_path
+from arm.os_platform import get_platform
+from arm.os_platform.macos import normalize_device_path
 from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import db  # needs to be imported before models
 from arm.models.job import Job, JobState
@@ -469,6 +469,16 @@ def find_largest_file(files, mkv_out_path):
     return largest_file_name
 
 
+def _resolve_audio_ripper(platform_name: str, configured: str) -> str:
+    """Resolve audio ripper backend without importing optional native dependencies."""
+    choice = (configured or "auto").strip().lower()
+    if choice == "native":
+        return "native"
+    if choice in ("", "auto") and (platform_name or "").lower().startswith("darwin"):
+        return "native"
+    return "abcde"
+
+
 def rip_music(job, logfile):
     """
     Rip music CD using configured backend (native on macOS by default, abcde on Linux).
@@ -478,10 +488,10 @@ def rip_music(job, logfile):
     """
     if job.disctype == "music":
         logging.info("Disc identified as music")
-        from arm.ripper import audio_native
-
-        backend = audio_native.resolve_audio_ripper(sys.platform, cfg.arm_config.get("AUDIO_RIPPER", "auto"))
+        backend = _resolve_audio_ripper(sys.platform, cfg.arm_config.get("AUDIO_RIPPER", "auto"))
         if backend == "native":
+            from arm.ripper import audio_native
+
             return audio_native.rip_audio_native(job, logfile)
 
         abcfile = cfg.arm_config["ABCDE_CONFIG_FILE"]
@@ -795,7 +805,7 @@ def database_updater(args, job, wait_time=90):
     # Loop through our args and try to set any of our job variables
     for (key, value) in args.items():
         setattr(job, key, value)
-        logging.debug(f"ID:{job.job_id} {key}={value}:{type(value)}")
+        logging.debug("ID:%s updating field %s (%s)", job.job_id, key, type(value).__name__)
 
     for i in range(wait_time):  # give up after the users wait period in seconds
         try:

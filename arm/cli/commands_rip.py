@@ -22,7 +22,7 @@ from arm.core.service import ArmService
 from arm.core.utils import terminate_process_tree
 from arm.models.job import Job, JobState
 from arm.models.system_drives import SystemDrives
-from arm.platform import get_platform
+from arm.os_platform import get_platform
 
 
 def _is_empty_macos_placeholder(devpath: str) -> bool:

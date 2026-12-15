@@ -17,18 +17,18 @@ class TestTrayStatusErrors(unittest.TestCase):
     """LinuxPlatform.get_tray_status handles bad devpath and ioctl errors without crashing"""
 
     def test_bad_devpath_returns_none(self):
-        from arm.platform.base import CDS as PlatformCDS
-        from arm.platform.linux import LinuxPlatform
+        from arm.os_platform.base import CDS as PlatformCDS
+        from arm.os_platform.linux import LinuxPlatform
 
-        with patch("arm.platform.linux.os.open", side_effect=TypeError("expected str, got NoneType")):
+        with patch("arm.os_platform.linux.os.open", side_effect=TypeError("expected str, got NoneType")):
             self.assertEqual(LinuxPlatform().get_tray_status(None), PlatformCDS.NO_INFO)
 
     def test_ioctl_error_returns_none(self):
-        from arm.platform.base import CDS as PlatformCDS
-        from arm.platform.linux import LinuxPlatform
+        from arm.os_platform.base import CDS as PlatformCDS
+        from arm.os_platform.linux import LinuxPlatform
 
-        with patch("arm.platform.linux.os.open", return_value=99), \
-                patch("arm.platform.linux.os.close"), \
+        with patch("arm.os_platform.linux.os.open", return_value=99), \
+                patch("arm.os_platform.linux.os.close"), \
                 patch("fcntl.ioctl", side_effect=OSError(5, "Input/output error")):
             self.assertEqual(LinuxPlatform().get_tray_status("/dev/sr0"), PlatformCDS.NO_INFO)
 

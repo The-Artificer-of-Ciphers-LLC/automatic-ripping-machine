@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import threading
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -18,7 +19,7 @@ try:
 except ImportError:
     pyudev = None  # type: ignore[assignment]
 
-from arm.platform.base import (
+from arm.os_platform.base import (
     CDS,
     DiscEvent,
     DiscInfo,
@@ -130,7 +131,8 @@ class LinuxPlatform:
             if "No such device or address" in str(err):
                 logging.critical("Drive Mount Path does not exist: '%s'", err)
                 return CDS.NO_INFO
-            raise
+            logging.warning("Unable to open optical drive '%s': %s", devpath, err)
+            return CDS.NO_INFO
 
         try:
             return CDS(fcntl.ioctl(disk_check, _CDROM_DRIVE_STATUS, 0))
@@ -149,7 +151,11 @@ class LinuxPlatform:
             return info
 
         context = pyudev.Context()
-        device = pyudev.Devices.from_device_file(context, devpath)
+        not_found_exc = getattr(pyudev, "DeviceNotFoundError", OSError)
+        try:
+            device = pyudev.Devices.from_device_file(context, devpath)
+        except (not_found_exc, OSError):
+            return info
         for key, value in device.items():
             logging.debug("pyudev: %s: %s", key, value)
             if key == "ID_FS_LABEL":
@@ -203,9 +209,12 @@ class LinuxPlatform:
 
         cmd = ["eject", "--verbose", "--cdrom", "--scsi"] + methods[mode] + [devpath]
         try:
-            arm_subprocess(cmd, check=True)
-        except CalledProcessError as err:
-            logging.warning("Failed to %s drive '%s': %s", mode, devpath, err.stderr)
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError) as err:
+            logging.warning("Failed to %s drive '%s': %s", mode, devpath, err)
+            return False
+        if res.returncode != 0:
+            logging.warning("Failed to %s drive '%s': %s", mode, devpath, (res.stderr or "").strip())
             return False
         return True
 
@@ -236,7 +245,7 @@ class LinuxPlatform:
         caps = HwEncoderCapabilities()
         try:
             output = arm_subprocess(["nice", handbrake_cli], check=True)
-        except CalledProcessError:
+        except (CalledProcessError, OSError):
             return caps
 
         text = str(output)

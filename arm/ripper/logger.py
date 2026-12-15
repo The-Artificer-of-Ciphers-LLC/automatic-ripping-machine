@@ -12,7 +12,7 @@ import time
 
 import arm.config.config as cfg
 from arm.core.utils import safe_path_component
-from arm.platform import get_platform
+from arm.os_platform import get_platform
 
 
 def _format_strings() -> tuple[str, str]:

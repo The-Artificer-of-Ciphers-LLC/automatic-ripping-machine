@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from arm.platform.base import (
+from arm.os_platform.base import (
     CDS,
     DiscEvent,
     DiscInfo,
@@ -651,7 +651,7 @@ class MacOSPlatform:
 
     def watch_drives(self, stop_event: threading.Event) -> Iterator[DiscEvent]:
         """Yield drive/disc events via DiskArbitration, falling back to polling."""
-        from arm.platform.macos_watcher import (
+        from arm.os_platform.macos_watcher import (
             watch_drives_diskarbitration,
             watch_drives_polling,
         )

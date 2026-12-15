@@ -9,7 +9,7 @@ import arm.config.config as cfg
 
 
 def test_macos_detects_videotoolbox_encoders(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     monkeypatch.setattr(
         "subprocess.check_output",
@@ -20,8 +20,8 @@ def test_macos_detects_videotoolbox_encoders(monkeypatch):
 
 
 def test_macos_detect_hw_encoders_handles_missing_binaries(monkeypatch):
-    from arm.platform.base import HwEncoderCapabilities
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.base import HwEncoderCapabilities
+    from arm.os_platform.macos import MacOSPlatform
 
     def _raise(*args, **kwargs):
         raise FileNotFoundError("not found")
@@ -32,7 +32,7 @@ def test_macos_detect_hw_encoders_handles_missing_binaries(monkeypatch):
 
 
 def test_macos_detect_hw_encoders_ffmpeg_only(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     def _fake_output(cmd, **kwargs):
         if cmd[0] == "HandBrakeCLI":

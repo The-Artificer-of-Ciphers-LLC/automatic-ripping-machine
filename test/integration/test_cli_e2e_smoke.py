@@ -98,6 +98,11 @@ def test_cli_full_init_config_doctor_drives_jobs_eject_lifecycle(tmp_path):
 
 def test_arm_package_has_no_undefined_names_hidden_by_noqa():
     """Ensure file-wide `# flake8: noqa` comments never hide F821 undefined names."""
+    import importlib.util
+    import pytest
+
+    if importlib.util.find_spec("flake8") is None:
+        pytest.skip("flake8 not installed")
     res = subprocess.run(
         [sys.executable, "-m", "flake8", "--disable-noqa", "--select=F821,F822,F823,E999", "arm"],
         capture_output=True,

@@ -12,8 +12,8 @@ import time
 from typing import Any, Callable, Iterator, Optional
 from urllib.parse import unquote
 
-from arm.platform.base import CDS, DiscEvent
-from arm.platform.macos import MacOSPlatform
+from arm.os_platform.base import CDS, DiscEvent
+from arm.os_platform.macos import MacOSPlatform
 
 logger = logging.getLogger(__name__)
 
@@ -278,7 +278,7 @@ def watch_drives_polling(
     elif sys.platform == "darwin":
         plat = MacOSPlatform()
     else:
-        from arm.platform import get_platform
+        from arm.os_platform import get_platform
 
         plat = get_platform()
     prev_present: dict[str, bool] = {}

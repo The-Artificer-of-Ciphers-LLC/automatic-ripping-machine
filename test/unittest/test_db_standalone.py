@@ -121,3 +121,41 @@ def test_run_migrations_and_revision_helpers_flask_free(tmp_path):
     run_migrations(db_url, migrations_dir)
 
     assert get_db_revision(db_url) == head
+
+
+def test_delete_job_with_config_and_track_under_foreign_keys(tmp_path):
+    from arm.db import Base, init_db, session_scope
+    from arm.models import Config, Job, Track
+
+    db_path = tmp_path / "fk_delete.db"
+    engine = init_db(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+
+    with session_scope() as session:
+        job = Job(devpath="/dev/sr0")
+        job.parse_udev = lambda: None
+        session.add(job)
+        session.flush()
+        session.add(Config({"MINLENGTH": "600"}, job_id=job.job_id))
+        session.add(
+            Track(
+                job_id=job.job_id,
+                track_number="0",
+                length=120,
+                aspect_ratio="16:9",
+                fps=23.976,
+                main_feature=True,
+                source="makemkv",
+                basename="t0",
+                filename="t0.mkv",
+            )
+        )
+        jid = job.job_id
+
+    with session_scope() as session:
+        session.query(Track).filter_by(job_id=jid).delete()
+        session.query(Config).filter_by(job_id=jid).delete()
+        session.query(Job).filter_by(job_id=jid).delete()
+
+    with session_scope() as session:
+        assert session.query(Job).filter_by(job_id=jid).count() == 0

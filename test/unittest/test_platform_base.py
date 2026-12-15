@@ -17,12 +17,12 @@ class _DummyBackend:
         return []
 
     def get_tray_status(self, devpath: str):
-        from arm.platform.base import CDS
+        from arm.os_platform.base import CDS
 
         return CDS.NO_DISC
 
     def probe_disc(self, devpath: str):
-        from arm.platform.base import DiscInfo
+        from arm.os_platform.base import DiscInfo
 
         return DiscInfo(devpath=devpath)
 
@@ -45,7 +45,7 @@ class _DummyBackend:
         return Path("settings.conf")
 
     def detect_hw_encoders(self, handbrake_cli: str, ffmpeg_cli: str):
-        from arm.platform.base import HwEncoderCapabilities
+        from arm.os_platform.base import HwEncoderCapabilities
 
         return HwEncoderCapabilities()
 
@@ -65,7 +65,7 @@ class _IncompleteBackend:
 
 
 def test_cds_int_enum_values():
-    from arm.platform.base import CDS
+    from arm.os_platform.base import CDS
 
     assert issubclass(CDS, IntEnum)
     assert CDS.NO_INFO == 0
@@ -76,7 +76,7 @@ def test_cds_int_enum_values():
 
 
 def test_platform_dataclasses_fields_and_defaults():
-    from arm.platform.base import (
+    from arm.os_platform.base import (
         DiscEvent,
         DiscInfo,
         HwEncoderCapabilities,
@@ -153,23 +153,23 @@ def test_platform_dataclasses_fields_and_defaults():
 
 
 def test_platform_backend_runtime_checkable_protocol():
-    from arm.platform.base import PlatformBackend
+    from arm.os_platform.base import PlatformBackend
 
     assert isinstance(_DummyBackend(), PlatformBackend)
     assert not isinstance(_IncompleteBackend(), PlatformBackend)
 
 
 def test_get_platform_selects_backend_lazily(monkeypatch):
-    from arm.platform import get_platform
-    from arm.platform.base import PlatformBackend
+    from arm.os_platform import get_platform
+    from arm.os_platform.base import PlatformBackend
 
-    fake_linux = types.ModuleType("arm.platform.linux")
+    fake_linux = types.ModuleType("arm.os_platform.linux")
     fake_linux.LinuxPlatform = _DummyBackend
-    fake_macos = types.ModuleType("arm.platform.macos")
+    fake_macos = types.ModuleType("arm.os_platform.macos")
     fake_macos.MacOSPlatform = _DummyBackend
 
-    monkeypatch.setitem(sys.modules, "arm.platform.linux", fake_linux)
-    monkeypatch.setitem(sys.modules, "arm.platform.macos", fake_macos)
+    monkeypatch.setitem(sys.modules, "arm.os_platform.linux", fake_linux)
+    monkeypatch.setitem(sys.modules, "arm.os_platform.macos", fake_macos)
 
     linux_backend = get_platform("linux")
     assert isinstance(linux_backend, PlatformBackend)
@@ -183,7 +183,7 @@ def test_get_platform_selects_backend_lazily(monkeypatch):
 
 
 def test_get_platform_unsupported_raises_not_implemented(monkeypatch):
-    from arm.platform import get_platform
+    from arm.os_platform import get_platform
 
     with pytest.raises(NotImplementedError):
         get_platform("win32")

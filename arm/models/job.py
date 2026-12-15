@@ -206,7 +206,7 @@ class Job(Base):
         if not self.devpath:
             return
         try:
-            from arm.platform import get_platform
+            from arm.os_platform import get_platform
 
             info = get_platform().probe_disc(self.devpath)
         except (ModuleNotFoundError, NotImplementedError):

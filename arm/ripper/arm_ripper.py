@@ -51,7 +51,7 @@ def rip_visual_media(have_dupes, job, logfile, protection):
     makemkv_out_path = None
     transcode_in_path = str(job.devpath)
     if sys.platform == "darwin":
-        from arm.platform.macos import normalize_device_path
+        from arm.os_platform.macos import normalize_device_path
         try:
             _, transcode_in_path = normalize_device_path(transcode_in_path)
         except ValueError:

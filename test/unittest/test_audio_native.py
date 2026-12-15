@@ -57,7 +57,7 @@ def test_rip_audio_native_full_pipeline_flac(tmp_path, monkeypatch):
 
     def fake_run(cmd, cwd=None, stdout=None, stderr=None, check=False, **kwargs):
         exe = cmd[0]
-        if exe == "cd-paranoia":
+        if exe in ("cd-paranoia", "cdparanoia"):
             assert "-B" in cmd
             assert ("/dev/rdisk4" in cmd) or ("/dev/disk4" in cmd)
             (Path(cwd) / "track01.cdda.wav").write_bytes(b"RIFF0001")
@@ -140,7 +140,7 @@ def test_rip_audio_native_encoder_formats(tmp_path, monkeypatch, audio_format, e
 
     def fake_run(cmd, cwd=None, **kwargs):
         seen_cmds.append(cmd)
-        if cmd[0] == "cd-paranoia":
+        if Path(cmd[0]).name in ("cd-paranoia", "cdparanoia"):
             (Path(cwd) / "track01.cdda.wav").write_bytes(b"RIFF")
             return subprocess.CompletedProcess(cmd, 0)
         Path(cmd[-1]).write_bytes(b"ENCODED")

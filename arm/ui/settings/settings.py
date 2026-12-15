@@ -30,7 +30,7 @@ from flask import render_template, request, flash, \
 
 import arm.ui.utils as ui_utils
 from arm.core.service import ArmService
-from arm.platform import get_platform
+from arm.os_platform import get_platform
 from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import app, db
 from arm.models.job import Job

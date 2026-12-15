@@ -24,8 +24,8 @@ from arm.core.utils import safe_path_component, terminate_process_tree
 from arm.models.job import Job, JobState
 from arm.models.system_drives import SystemDrives
 from arm.models.track import Track
-from arm.platform import get_platform
-from arm.platform.base import OpticalDriveInfo
+from arm.os_platform import get_platform
+from arm.os_platform.base import OpticalDriveInfo
 
 logger = logging.getLogger(__name__)
 
@@ -332,10 +332,11 @@ class ArmService:
         mode: str | None,
         skip_transcode: bool | None,
         eject: bool | None,
-    ) -> dict[str, str] | None:
-        if mode is None and skip_transcode is None and eject is None and self._config_path is None:
-            return None
+    ) -> dict[str, str]:
         env = os.environ.copy()
+        repo_root = str(Path(__file__).resolve().parents[2])
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{existing_pp}" if existing_pp else repo_root
         if self._config_path is not None:
             env["ARM_CONFIG_FILE"] = str(self._config_path)
         if mode is not None:
@@ -362,10 +363,7 @@ class ArmService:
     ) -> int:
         """Spawn ``arm.ripper.main`` for ``devpath`` without shell wrappers."""
         cmd = [sys.executable, "-m", "arm.ripper.main", "-d", devpath]
-        popen_kwargs: dict[str, Any] = {}
-        env = self._build_rip_env(mode, skip_transcode, eject)
-        if env is not None:
-            popen_kwargs["env"] = env
+        popen_kwargs: dict[str, Any] = {"env": self._build_rip_env(mode, skip_transcode, eject)}
         if background:
             popen_kwargs["start_new_session"] = True
             proc = subprocess.Popen(cmd, **popen_kwargs)

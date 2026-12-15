@@ -14,8 +14,8 @@ import psutil
 from arm.config.config import default_config_paths
 from arm.core.locks import DriveLockedError, acquire_drive_lock
 from arm.core.service import ArmService
-from arm.platform import get_platform
-from arm.platform.macos_watcher import watch_drives_polling
+from arm.os_platform import get_platform
+from arm.os_platform.macos_watcher import watch_drives_polling
 
 logger = logging.getLogger(__name__)
 

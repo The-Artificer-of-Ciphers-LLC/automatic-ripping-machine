@@ -12,7 +12,7 @@ import dataclasses
 import logging
 
 from arm.models import SystemDrives
-from arm.platform import get_platform
+from arm.os_platform import get_platform
 from arm.ui import app, db
 
 

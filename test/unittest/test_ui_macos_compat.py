@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from click.testing import CliRunner
 
-from arm.platform.base import HwEncoderCapabilities
+from arm.os_platform.base import HwEncoderCapabilities
 
 
 @pytest.fixture

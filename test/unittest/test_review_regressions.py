@@ -24,8 +24,8 @@ from arm.core.service import ArmService
 from arm.core.utils import clean_for_filename, ensure_within_dir, safe_path_component
 from arm.models.config import hidden_attribs
 from arm.models.job import Job
-from arm.platform import macos, macos_watcher
-from arm.platform.linux import LinuxPlatform
+from arm.os_platform import macos, macos_watcher
+from arm.os_platform.linux import LinuxPlatform
 from arm.ripper import audio_native, makemkv, makemkv_key, music_brainz
 from arm.ripper.utils import build_data_dd_command, job_dupe_check
 
@@ -271,7 +271,7 @@ def test_linux_detect_hw_encoders_no_shell(monkeypatch):
         calls.append((cmd, kwargs))
         return "nvenc: version 12.0 is available\n"
 
-    monkeypatch.setattr("arm.platform.linux.arm_subprocess", fake_arm_subprocess)
+    monkeypatch.setattr("arm.os_platform.linux.arm_subprocess", fake_arm_subprocess)
     caps = LinuxPlatform().detect_hw_encoders("HandBrakeCLI", "ffmpeg")
     assert calls == [(["nice", "HandBrakeCLI"], {"check": True})]
     assert caps.nvenc is True

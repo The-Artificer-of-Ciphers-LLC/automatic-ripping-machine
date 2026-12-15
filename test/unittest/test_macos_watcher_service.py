@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 from click.testing import CliRunner
 
-from arm.platform.base import CDS, DiscEvent, DiscInfo, OpticalDriveInfo
+from arm.os_platform.base import CDS, DiscEvent, DiscInfo, OpticalDriveInfo
 
 
 def test_launchagent_plist_includes_homebrew_path(tmp_path):
@@ -38,7 +38,7 @@ def test_launchagent_plist_without_web(tmp_path):
 
 
 def test_watcher_debounces_appeared_and_description_changed():
-    from arm.platform.macos_watcher import DiscEventDebouncer
+    from arm.os_platform.macos_watcher import DiscEventDebouncer
 
     debouncer = DiscEventDebouncer(window_sec=2.0)
     assert debouncer.should_emit("/dev/disk2", volume_path=None) is False
@@ -47,7 +47,7 @@ def test_watcher_debounces_appeared_and_description_changed():
 
 
 def test_watcher_debouncer_resets_on_clear_and_after_window():
-    from arm.platform.macos_watcher import DiscEventDebouncer
+    from arm.os_platform.macos_watcher import DiscEventDebouncer
 
     now = [100.0]
     debouncer = DiscEventDebouncer(window_sec=2.0, clock=lambda: now[0])
@@ -62,7 +62,7 @@ def test_watcher_debouncer_resets_on_clear_and_after_window():
 
 
 def test_polling_watcher_emits_inserted_and_removed(monkeypatch):
-    from arm.platform.macos_watcher import watch_drives_polling
+    from arm.os_platform.macos_watcher import watch_drives_polling
 
     drive = OpticalDriveInfo(devpath="/dev/disk2", raw_devpath="/dev/rdisk2")
     statuses = iter([CDS.NO_DISC, CDS.DISC_OK, CDS.DISC_OK, CDS.NO_DISC])
@@ -88,7 +88,8 @@ def test_polling_watcher_emits_inserted_and_removed(monkeypatch):
                 disctype="dvd",
             )
 
-    monkeypatch.setattr("arm.platform.macos_watcher.MacOSPlatform", FakePlatform)
+    monkeypatch.setattr("arm.os_platform.macos_watcher.MacOSPlatform", FakePlatform)
+    monkeypatch.setattr("arm.os_platform.get_platform", lambda: FakePlatform())
     events = list(watch_drives_polling(stop_event, interval=0.0))
 
     assert len(events) == 2
@@ -107,7 +108,7 @@ def test_polling_watcher_emits_inserted_and_removed(monkeypatch):
 
 
 def test_diskarbitration_watcher_with_mocked_frameworks(monkeypatch):
-    from arm.platform.macos_watcher import watch_drives_diskarbitration
+    from arm.os_platform.macos_watcher import watch_drives_diskarbitration
 
     callbacks: dict[str, object] = {}
     stop_event = threading.Event()
@@ -193,14 +194,14 @@ def test_diskarbitration_watcher_with_mocked_frameworks(monkeypatch):
 
 
 def test_macos_platform_watch_drives_falls_back_to_polling(monkeypatch):
-    from arm.platform.macos import MacOSPlatform
+    from arm.os_platform.macos import MacOSPlatform
 
     def fail_da(_stop_event):
         raise ImportError("No DiskArbitration")
 
     expected = [DiscEvent(event_type="inserted", devpath="/dev/disk2")]
-    monkeypatch.setattr("arm.platform.macos_watcher.watch_drives_diskarbitration", fail_da)
-    monkeypatch.setattr("arm.platform.macos_watcher.watch_drives_polling", lambda _stop: iter(expected))
+    monkeypatch.setattr("arm.os_platform.macos_watcher.watch_drives_diskarbitration", fail_da)
+    monkeypatch.setattr("arm.os_platform.macos_watcher.watch_drives_polling", lambda _stop: iter(expected))
 
     events = list(MacOSPlatform().watch_drives(threading.Event()))
     assert events == expected
@@ -234,7 +235,10 @@ def test_cli_watch_spawns_rip_and_skips_locked_drive(monkeypatch, tmp_path):
 
 
 def test_cli_service_install_status_uninstall(monkeypatch, tmp_path):
+    from arm.cli import commands_service
     from arm.cli.main import cli
+
+    monkeypatch.setattr(commands_service.sys, "platform", "darwin")
 
     plist_path = tmp_path / "LaunchAgents" / "com.arm.agent.plist"
     log_dir = tmp_path / "logs"
@@ -335,7 +339,7 @@ def test_start_web_ui_thread_uses_runui_startup_get_host_and_waitress(monkeypatc
 
 def test_wrap_da_callback_creates_pyobjc_closures_on_darwin():
     """_wrap_da_callback passes through mocks and creates PyObjC closures for DiskArbitration."""
-    from arm.platform.macos_watcher import _wrap_da_callback
+    from arm.os_platform.macos_watcher import _wrap_da_callback
 
     def plain_fn(*_args):
         return None
@@ -361,7 +365,7 @@ def test_wrap_da_callback_creates_pyobjc_closures_on_darwin():
 
 def test_polling_watcher_skips_empty_tray_placeholders(monkeypatch):
     """watch_drives_polling ignores drutil:/ioreg: placeholders without /dev/diskN."""
-    from arm.platform.macos_watcher import watch_drives_polling
+    from arm.os_platform.macos_watcher import watch_drives_polling
 
     stop_event = threading.Event()
     calls = 0
@@ -377,7 +381,8 @@ def test_polling_watcher_skips_empty_tray_placeholders(monkeypatch):
         def get_tray_status(self, _devpath):
             raise AssertionError("Should not query get_tray_status for drutil:1 placeholder")
 
-    monkeypatch.setattr("arm.platform.macos_watcher.MacOSPlatform", FakePlatform)
+    monkeypatch.setattr("arm.os_platform.macos_watcher.MacOSPlatform", FakePlatform)
+    monkeypatch.setattr("arm.os_platform.get_platform", lambda: FakePlatform())
     events = list(watch_drives_polling(stop_event, interval=0.0))
     assert events == []
 

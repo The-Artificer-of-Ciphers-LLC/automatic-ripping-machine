@@ -33,7 +33,7 @@ from arm.ripper.ARMInfo import ARMInfo  # noqa E402
 from arm.core import constants  # noqa E402
 from arm.core.locks import DriveLockedError, acquire_drive_lock  # noqa E402
 import arm.db as arm_db  # noqa E402
-from arm.platform import get_platform  # noqa: E402
+from arm.os_platform import get_platform  # noqa: E402
 from arm.ui.settings import DriveUtils as drive_utils  # noqa E402
 
 job: Optional[Job] = None

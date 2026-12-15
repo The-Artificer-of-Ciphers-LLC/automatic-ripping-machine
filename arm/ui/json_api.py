@@ -424,8 +424,8 @@ def delete_job(job_id, mode):
                     app.logger.debug("No errors: job_id=" + str(post_value))
                     drive_utils.job_cleanup(job_id)
                     Track.query.filter_by(job_id=job_id).delete()
-                    Job.query.filter_by(job_id=job_id).delete()
                     Config.query.filter_by(job_id=job_id).delete()
+                    Job.query.filter_by(job_id=job_id).delete()
                     notification = Notifications(f"Job: {job_id} was Deleted!",
                                                  f'Job with id: {job_id} was successfully deleted from the database')
                     db.session.add(notification)

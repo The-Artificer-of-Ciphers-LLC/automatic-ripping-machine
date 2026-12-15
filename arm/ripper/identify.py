@@ -19,7 +19,7 @@ import xml.parsers.expat
 import arm.config.config as cfg
 from arm.models import Job
 
-from arm.platform import get_platform
+from arm.os_platform import get_platform
 from arm.ripper import utils
 from arm.ripper.ProcessHandler import arm_subprocess
 from arm.ui import db
@@ -339,7 +339,7 @@ def update_job(job, search_results):
         return None
     new_year = search_results['Search'][0]['Year']
     title = utils.clean_for_filename(search_results['Search'][0]['Title'])
-    logging.debug(f"Webservice successful.  New title is {title}.  New Year is: {new_year}")
+    logging.debug("Webservice metadata lookup succeeded")
     args = {
         'year_auto': str(new_year),
         'year': str(new_year),

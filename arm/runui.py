@@ -5,8 +5,12 @@ import os
 import sys
 import signal
 
-# set the PATH to /arm/arm, so we can handle imports properly
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+# set the PATH to repo root without leaving arm/ on sys.path[0] (prevents shadowing stdlib modules)
+_script_dir = os.path.dirname(os.path.abspath(__file__))
+_repo_root = os.path.abspath(os.path.join(_script_dir, ".."))
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _script_dir]
+if _repo_root not in sys.path:
+    sys.path.insert(0, _repo_root)
 
 import arm.config.config as cfg  # noqa E402
 import arm.ui.settings.DriveUtils  # noqa E402
@@ -63,8 +67,10 @@ def get_host():
     host = cfg.arm_config.get('WEBSERVER_IP', '')
     if sys.platform == 'darwin' and (not host or host == 'x.x.x.x'):
         return '127.0.0.1'
-    # Check if auto ip address 'x.x.x.x' or if inside docker - set internal ip from host and use WEBSERVER_IP for notify
-    if host == 'x.x.x.x' or is_docker():
+    if is_docker():
+        return '0.0.0.0'
+    # Check if auto ip address 'x.x.x.x' - set internal ip from host
+    if host == 'x.x.x.x':
         from arm.core.utils import get_local_ip
         host = get_local_ip()
     return host

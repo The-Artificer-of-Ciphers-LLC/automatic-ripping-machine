@@ -148,10 +148,10 @@ def _resolve_target_path(config_path: str | Path | None) -> Path:
 def _resolve_template_path(user_cfg: dict[str, Any]) -> Path:
     install_path = user_cfg.get("INSTALLPATH")
     if install_path:
-        candidate = Path(str(install_path)) / "setup" / "arm.yaml"
+        candidate = Path(str(install_path)) / "setup" / _ARM_YAML_FILENAME
         if candidate.is_file():
             return candidate
-    return _REPO_ROOT / "setup" / "arm.yaml"
+    return _REPO_ROOT / "setup" / _ARM_YAML_FILENAME
 
 
 def _apply_darwin_defaults(merged: dict[str, Any], paths: ArmConfigPaths) -> None:

@@ -35,10 +35,10 @@ def _tray_status(devpath, logger=logging):
     """Query optical drive tray status via the active platform backend."""
     del logger
     try:
-        from arm.platform import get_platform
+        from arm.os_platform import get_platform
 
         return get_platform().get_tray_status(devpath).value
-    except (ModuleNotFoundError, NotImplementedError):
+    except (ModuleNotFoundError, NotImplementedError, OSError):
         return None
 
 
@@ -175,7 +175,7 @@ class SystemDrives(Base):  # pylint: disable=too-many-instance-attributes
             Returns `None` if no (known) error occurred and `str` with the error
             message otherwise.
         """
-        from arm.platform import get_platform
+        from arm.os_platform import get_platform
 
         try:
             if not get_platform().eject(self.mount, mode=method):

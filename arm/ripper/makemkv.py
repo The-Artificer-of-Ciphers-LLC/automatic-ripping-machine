@@ -24,7 +24,7 @@ from arm.core.progress import JobProgressReporter
 from arm.core.utils import ensure_within_dir, safe_path_component
 from arm.models import SystemDrives, Track
 from arm.models.job import JobState
-from arm.platform import get_platform
+from arm.os_platform import get_platform
 from arm.ripper import utils
 from arm.ripper.makemkv_key import key_is_present, update_makemkv_key
 from arm.ripper.utils import notify

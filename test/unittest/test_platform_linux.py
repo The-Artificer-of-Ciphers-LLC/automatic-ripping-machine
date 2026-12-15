@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from arm.platform.base import (
+from arm.os_platform.base import (
     CDS,
     DiscEvent,
     DiscInfo,
@@ -24,7 +24,7 @@ from arm.platform.base import (
 
 
 def test_linux_platform_syslog_and_makemkv_paths():
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform.linux import LinuxPlatform
 
     p = LinuxPlatform()
     assert isinstance(p, PlatformBackend)
@@ -33,13 +33,13 @@ def test_linux_platform_syslog_and_makemkv_paths():
 
 
 def test_linux_platform_makemkv_binary_and_disc_arg(monkeypatch):
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform.linux import LinuxPlatform
 
     p = LinuxPlatform()
-    monkeypatch.setattr("arm.platform.linux.shutil.which", lambda name: "/usr/bin/makemkvcon")
+    monkeypatch.setattr("arm.os_platform.linux.shutil.which", lambda name: "/usr/bin/makemkvcon")
     assert p.resolve_makemkv_binary() == Path("/usr/bin/makemkvcon")
 
-    monkeypatch.setattr("arm.platform.linux.shutil.which", lambda name: None)
+    monkeypatch.setattr("arm.os_platform.linux.shutil.which", lambda name: None)
     assert p.resolve_makemkv_binary() is None
 
     assert p.resolve_makemkv_disc_arg("/dev/sr0") == "dev:/dev/sr0"
@@ -47,7 +47,7 @@ def test_linux_platform_makemkv_binary_and_disc_arg(monkeypatch):
 
 
 def test_linux_platform_inhibit_sleep_is_noop():
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform.linux import LinuxPlatform
 
     p = LinuxPlatform()
     with p.inhibit_sleep("ripping") as val:
@@ -55,8 +55,8 @@ def test_linux_platform_inhibit_sleep_is_noop():
 
 
 def test_linux_platform_list_optical_drives(monkeypatch):
-    from arm.platform import linux as linux_mod
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform import linux as linux_mod
+    from arm.os_platform.linux import LinuxPlatform
 
     sr0 = MagicMock()
     sr0.device_node = "/dev/sr0"
@@ -102,12 +102,12 @@ def test_linux_platform_list_optical_drives(monkeypatch):
 
 
 def test_linux_platform_get_tray_status(monkeypatch):
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform.linux import LinuxPlatform
 
     p = LinuxPlatform()
     closed = []
-    monkeypatch.setattr("arm.platform.linux.os.open", lambda path, flags: 42)
-    monkeypatch.setattr("arm.platform.linux.os.close", lambda fd: closed.append(fd))
+    monkeypatch.setattr("arm.os_platform.linux.os.open", lambda path, flags: 42)
+    monkeypatch.setattr("arm.os_platform.linux.os.close", lambda fd: closed.append(fd))
 
     with patch("fcntl.ioctl", return_value=4):
         assert p.get_tray_status("/dev/sr0") == CDS.DISC_OK
@@ -116,19 +116,19 @@ def test_linux_platform_get_tray_status(monkeypatch):
     def raise_fnf(path, flags):
         raise FileNotFoundError("missing")
 
-    monkeypatch.setattr("arm.platform.linux.os.open", raise_fnf)
+    monkeypatch.setattr("arm.os_platform.linux.os.open", raise_fnf)
     assert p.get_tray_status("/dev/sr0") == CDS.NO_INFO
 
     def raise_oserror(path, flags):
         raise OSError("not optical")
 
-    monkeypatch.setattr("arm.platform.linux.os.open", raise_oserror)
+    monkeypatch.setattr("arm.os_platform.linux.os.open", raise_oserror)
     assert p.get_tray_status("/dev/sda") == CDS.NO_INFO
 
 
 def test_linux_platform_probe_disc(monkeypatch):
-    from arm.platform import linux as linux_mod
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform import linux as linux_mod
+    from arm.os_platform.linux import LinuxPlatform
 
     fake_device = {
         "ID_FS_LABEL": "MY_MOVIE",
@@ -153,8 +153,8 @@ def test_linux_platform_probe_disc(monkeypatch):
 
 
 def test_linux_platform_mount_and_unmount(monkeypatch):
-    from arm.platform import linux as linux_mod
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform import linux as linux_mod
+    from arm.os_platform.linux import LinuxPlatform
 
     calls = []
 
@@ -167,7 +167,7 @@ def test_linux_platform_mount_and_unmount(monkeypatch):
         return ""
 
     monkeypatch.setattr(linux_mod, "arm_subprocess", fake_subproc)
-    monkeypatch.setattr("arm.platform.linux.os.access", lambda p, m: True)
+    monkeypatch.setattr("arm.os_platform.linux.os.access", lambda p, m: True)
 
     p = LinuxPlatform()
     assert p.ensure_mounted("/dev/sr0") == Path("/mnt/sr0")
@@ -180,16 +180,16 @@ def test_linux_platform_mount_and_unmount(monkeypatch):
 
 
 def test_linux_platform_eject(monkeypatch):
-    from arm.platform import linux as linux_mod
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform import linux as linux_mod
+    from arm.os_platform.linux import LinuxPlatform
 
     calls = []
 
-    def fake_subproc(cmd, **kwargs):
+    def fake_run(cmd, **kwargs):
         calls.append(cmd)
-        return ""
+        return type("Res", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
-    monkeypatch.setattr(linux_mod, "arm_subprocess", fake_subproc)
+    monkeypatch.setattr(linux_mod.subprocess, "run", fake_run)
     p = LinuxPlatform()
     assert p.eject("/dev/sr0") is True
     assert calls[-1] == ["eject", "--verbose", "--cdrom", "--scsi", "/dev/sr0"]
@@ -201,16 +201,16 @@ def test_linux_platform_eject(monkeypatch):
     with pytest.raises(ValueError):
         p.eject("/dev/sr0", mode="invalid")
 
-    def fail_subproc(cmd, **kwargs):
-        raise subprocess.CalledProcessError(1, cmd, stderr="busy")
+    def fail_run(cmd, **kwargs):
+        return type("Res", (), {"returncode": 1, "stdout": "", "stderr": "busy"})()
 
-    monkeypatch.setattr(linux_mod, "arm_subprocess", fail_subproc)
+    monkeypatch.setattr(linux_mod.subprocess, "run", fail_run)
     assert p.eject("/dev/sr0") is False
 
 
 def test_linux_platform_detect_hw_encoders(monkeypatch):
-    from arm.platform import linux as linux_mod
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform import linux as linux_mod
+    from arm.os_platform.linux import LinuxPlatform
 
     hb_out = (
         "nvenc: version 12.0 is available\n"
@@ -233,8 +233,8 @@ def test_linux_platform_detect_hw_encoders(monkeypatch):
 
 
 def test_linux_platform_watch_drives(monkeypatch):
-    from arm.platform import linux as linux_mod
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform import linux as linux_mod
+    from arm.os_platform.linux import LinuxPlatform
 
     stop = threading.Event()
     fake_dev = MagicMock()
@@ -283,7 +283,7 @@ def test_wired_callers_use_get_platform(monkeypatch, tmp_path):
     fake_platform.ensure_mounted.return_value = Path("/mnt/sr0")
     fake_platform.syslog_address.return_value = None
 
-    with patch("arm.platform.get_platform", return_value=fake_platform), \
+    with patch("arm.os_platform.get_platform", return_value=fake_platform), \
             patch.object(DriveUtils, "get_platform", return_value=fake_platform), \
             patch.object(identify, "get_platform", return_value=fake_platform), \
             patch.object(logger, "get_platform", return_value=fake_platform), \
@@ -324,8 +324,8 @@ def test_wired_callers_use_get_platform(monkeypatch, tmp_path):
 
 
 def test_linux_serial_id_and_no_double_unicode_escape(monkeypatch):
-    from arm.platform import linux as linux_mod
-    from arm.platform.linux import LinuxPlatform
+    from arm.os_platform import linux as linux_mod
+    from arm.os_platform.linux import LinuxPlatform
     from arm.ui.settings import DriveUtils
 
     sr0 = MagicMock()
