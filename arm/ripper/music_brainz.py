@@ -9,6 +9,7 @@ import socket
 import sys
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
+from typing import Optional
 import musicbrainzngs as mb
 import werkzeug
 
@@ -213,7 +214,7 @@ def _extract_release_artist(release: dict) -> str:
     return joined or "Unknown Artist"
 
 
-def _find_cd_medium(release: dict) -> dict | None:
+def _find_cd_medium(release: dict) -> Optional[dict]:
     """Return the first CD-compatible medium in ``release`` (or None)."""
     for medium in release.get("medium-list") or []:
         fmt = str(medium.get("format") or "").strip()

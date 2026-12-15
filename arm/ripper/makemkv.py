@@ -17,6 +17,7 @@ import re
 import shlex
 import subprocess
 from time import sleep, time
+from typing import Optional
 
 import arm.config.config as cfg
 from arm.core.progress import JobProgressReporter
@@ -1278,7 +1279,7 @@ class MakeMKVOutputChecker:
 _SAFE_STAGE_RE = re.compile(r"[^A-Za-z0-9 _.:/()-]+")
 
 
-def _sanitize_stage_name(raw_stage: str | None, fallback: str) -> str:
+def _sanitize_stage_name(raw_stage: Optional[str], fallback: str) -> str:
     """Strip unsafe characters from MakeMKV PRGC stage strings before storing/rendering."""
     if not raw_stage:
         return fallback
